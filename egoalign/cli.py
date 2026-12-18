@@ -1,4 +1,4 @@
-"""Command line: `egoalign process VIDEO` and `egoalign serve`."""
+"""Command line entry point; see `egoalign --help`."""
 
 import argparse
 import json
@@ -10,6 +10,7 @@ from egoalign import augment
 from egoalign import export
 from egoalign import pipeline
 from egoalign import register
+from egoalign import validate
 
 
 def _process(args):
@@ -45,6 +46,28 @@ def _augment(args):
                                   rollout, instruction, traj.fps)
         print(f'{out}  mug at {mug_xy.round(3).tolist()}')
     print(f'{count}/{args.episodes} successful episodes')
+
+
+def _egodex(args):
+    from egoalign import egodex  # pylint: disable=import-outside-toplevel
+    try:
+        traj, scene = egodex.load_pick(args.episode, args.hand, args.slowdown)
+    except ValueError as e:
+        raise SystemExit(f'rejected: {e}') from e
+    verdict = validate.validate(traj)
+    if not verdict.valid:
+        raise SystemExit(f'rejected: {verdict.reason} at {verdict.frame}')
+    print(f'wrote {export.save_demo(args.out, traj, scene, args.instruction)}')
+
+
+def _baseline(args):
+    from egoalign import baseline  # pylint: disable=import-outside-toplevel
+    from egoalign import env  # pylint: disable=import-outside-toplevel
+    with env.PickMugEnv(args.demo, radius=args.radius) as pick:
+        for name in ('blind', 'oracle'):
+            wins = baseline.score(pick, args.episodes, args.seed,
+                                  name == 'oracle')
+            print(f'{name}: {sum(wins)}/{len(wins)}')
 
 
 def _marker(args):
@@ -91,6 +114,25 @@ def main(argv=None):
     aug.add_argument('--out', type=pathlib.Path, default='rollouts')
     aug.set_defaults(func=_augment)
 
+    ego = sub.add_parser('egodex', help='turn an EgoDex episode into a demo')
+    ego.add_argument('episode', help='EgoDex .hdf5 file')
+    ego.add_argument('--instruction', required=True)
+    ego.add_argument('--hand', choices=('left', 'right'), default='right')
+    ego.add_argument('--slowdown', type=float, default=2.0,
+                     help='time stretch, to respect robot joint speeds')
+    ego.add_argument('--out', type=pathlib.Path, default='demo.npz')
+    ego.set_defaults(func=_egodex)
+
+    base = sub.add_parser('baseline',
+                          help='score blind and oracle replays of a demo')
+    base.add_argument('demo', help='.npz from `process` or `egodex`')
+    base.add_argument('--episodes', type=int, default=20)
+    base.add_argument('--radius', type=float, default=0.08,
+                      help='max mug offset from the demo [m]')
+    base.add_argument('--seed', type=int, default=1000,
+                      help='first episode seed; matches lerobot-eval')
+    base.set_defaults(func=_baseline)
+
     marker = sub.add_parser('marker', help='write a printable ArUco marker')
     marker.add_argument('out', nargs='?', type=pathlib.Path,
                         default='marker.png')
@@ -106,6 +148,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if getattr(args, 'marker_size', 1) <= 0:
         parser.error('--marker-size must be positive')
+    if getattr(args, 'slowdown', 1) <= 0:
+        parser.error('--slowdown must be positive')
     args.func(args)
 
 

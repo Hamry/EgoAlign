@@ -1,0 +1,116 @@
+"""Gymnasium environment: lift the mug, seen from the demo's camera.
+
+Registered as `egoalign/PickMug-v0`. Observations follow the LeRobot layout
+(`pixels`, `agent_pos`) and `info['is_success']` reports the outcome.
+"""
+
+import gymnasium
+import mujoco
+import numpy as np
+
+from egoalign import augment
+from egoalign import export
+from egoalign import replay
+from egoalign import sim
+
+ENV_ID = 'egoalign/PickMug-v0'
+RADIUS, SIZE = 0.08, 256
+# Room for gripper settling and a final hold on top of the demo.
+EXTRA_STEPS = 60
+
+
+class PickMugEnv(gymnasium.Env):
+    """Panda picking a mug placed at random around the demo's grasp point.
+
+    Actions are 7 absolute joint targets plus a gripper command (1 = closed).
+    An episode terminates once the mug has risen `replay.LIFT_SUCCESS`.
+    """
+
+    metadata = {'render_modes': ['rgb_array'], 'render_fps': 30}
+
+    def __init__(self, demo, radius=RADIUS, size=SIZE, max_steps=None,
+                 render_mode='rgb_array'):
+        """Loads the demo.
+
+        Args:
+            demo: Registered demo .npz (`egoalign process` or `egodex`).
+            radius: Half-width of the square of mug offsets [m].
+            size: Image side length [px].
+            max_steps: Step limit; defaults to twice the demo length
+                plus EXTRA_STEPS.
+            render_mode: Only 'rgb_array' is supported.
+
+        Raises:
+            ValueError: If the demo has no camera pose or its start pose is
+                unreachable.
+        """
+        self.traj, self._scene, self.task_description = (
+            export.load_trajectory(demo))
+        if 'cam_rot' not in self._scene:
+            raise ValueError('demo has no camera registration')
+        self.render_mode = render_mode
+        self.metadata = {**self.metadata, 'render_fps': round(self.traj.fps)}
+        self._radius, self._size = radius, size
+        self._max_episode_steps = (max_steps
+                                   or 2 * len(self.traj) + EXTRA_STEPS)
+        self._grasp_xy = self.traj.poses[augment.grasp_frame(self.traj), :2]
+        start = replay.joint_path(self._build(self._grasp_xy), self.traj[:1])
+        if start is None:
+            raise ValueError('demo start pose is unreachable')
+        self._start = start[0]
+        self._renderer = None
+        self.observation_space = gymnasium.spaces.Dict({
+            'pixels': gymnasium.spaces.Dict({
+                'camera1': gymnasium.spaces.Box(0, 255, (size, size, 3),
+                                                np.uint8)}),
+            'agent_pos': gymnasium.spaces.Box(-np.inf, np.inf, (8,),
+                                              np.float32)})
+        self.action_space = gymnasium.spaces.Box(-np.inf, np.inf, (8,),
+                                                 np.float32)
+
+    def _build(self, mug_xy):
+        return sim.build(mug_xy=tuple(mug_xy), width=self._size,
+                         height=self._size, **self._scene)
+
+    def _observe(self):
+        self._image, state = replay.observe(self._renderer, self._data)
+        return {'pixels': {'camera1': self._image}, 'agent_pos': state}
+
+    def reset(self, *, seed=None, options=None):
+        """Places the mug; `options['offset']` overrides the random offset."""
+        super().reset(seed=seed)
+        offset = (options or {}).get('offset')
+        if offset is None:
+            offset = self.np_random.uniform(-self._radius, self._radius, 2)
+        self.close()
+        self._model = self._build(self._grasp_xy + offset)
+        self._substeps = replay.control_substeps(self._model, self.traj.fps)
+        self._data = replay.reset(self._model, self._start)
+        self._renderer = mujoco.Renderer(self._model, self._size, self._size)
+        self._steps = 0
+        return self._observe(), {'is_success': False,
+                                 'offset': np.asarray(offset)}
+
+    def step(self, action):
+        """Applies one control step."""
+        replay.apply_action(self._data, action)
+        mujoco.mj_step(self._model, self._data, self._substeps)
+        self._steps += 1
+        success = bool(sim.mug_height(self._data) >= replay.LIFT_SUCCESS)
+        truncated = not success and self._steps >= self._max_episode_steps
+        return (self._observe(), float(success), success, truncated,
+                {'is_success': success})
+
+    def render(self):
+        """Returns the latest camera image."""
+        return self._image
+
+    def close(self):
+        """Frees the renderer."""
+        if self._renderer is not None:
+            self._renderer.close()
+            self._renderer = None
+
+
+if ENV_ID not in gymnasium.registry:
+    gymnasium.register(ENV_ID, entry_point=PickMugEnv)
