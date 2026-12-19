@@ -34,7 +34,7 @@ def _read(path, hand):
         return points, joints['camera'][0]
 
 
-def _stretch(points, factor):
+def stretch(points, factor):
     """Slows a (T, ...) motion by linear interpolation in time."""
     t = np.linspace(0, len(points) - 1, round(len(points) * factor))
     lo = np.floor(t).astype(int)
@@ -120,7 +120,7 @@ def load_pick(path, hand='right', slowdown=2.0, base_yaw=np.pi / 2,
         ValueError: If the hand never lifts or starts too low.
     """
     points, camera = _read(path, hand)
-    points = taskspace.smooth(_stretch(points, slowdown), 5)
+    points = taskspace.smooth(stretch(points, slowdown), 5)
     tips = points[:, [taskspace.THUMB_TIP, taskspace.INDEX_TIP]].mean(1)
     grasp, end = _pick_phase(tips[:, 1])
     to_robot = _world_to_robot(camera, tips[grasp], grasp_xyz, base_yaw)
