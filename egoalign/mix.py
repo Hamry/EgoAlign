@@ -1,0 +1,39 @@
+"""Chooses which generator supplies each episode of a training set."""
+
+import itertools
+
+from egoalign import augment
+from egoalign import recover
+from egoalign import vary
+
+
+def episodes(traj, count, scene, radius, seed, size, planner='ramp',
+             recoveries=0.0, varied=0.0):
+    """Yields (kind, mug xy, Rollout): clean episodes, then the others.
+
+    Args:
+        traj: Robot-frame `taskspace.Trajectory` of one pick.
+        count: Episodes wanted in total.
+        scene: `sim.build` camera arguments.
+        radius: Half-width of the square of mug offsets [m].
+        seed: RNG seed.
+        size: Image side length [px].
+        planner: 'ramp' or 'hover', for the clean episodes.
+        recoveries: Share of episodes that start from a mistake.
+        varied: Share of ordinary picks that start from varied arm poses.
+
+    Raises:
+        ValueError: If the shares exceed 1.
+    """
+    if recoveries + varied > 1:
+        raise ValueError('recoveries and varied must not exceed 1 together')
+    wrong, other = round(count * recoveries), round(count * varied)
+    clean = count - wrong - other
+    args = scene, radius, seed, size
+    if planner == 'hover':
+        base = recover.generate(traj, clean, *args, (recover.CLEAN,))
+    else:
+        base = ((recover.CLEAN, *episode) for episode in augment.generate(
+            traj, clean, scene, radius, seed, width=size, height=size))
+    return itertools.chain(base, recover.generate(traj, wrong, *args),
+                           vary.generate(traj, other, *args))

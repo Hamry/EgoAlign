@@ -4,6 +4,9 @@ Registered as `egoalign/PickMug-v0`. Observations follow the LeRobot layout
 (`pixels`, `agent_pos`) and `info['is_success']` reports the outcome.
 """
 
+import json
+import pathlib
+
 import gymnasium
 import mujoco
 import numpy as np
@@ -11,6 +14,8 @@ import numpy as np
 from egoalign import arms
 from egoalign import augment
 from egoalign import export
+from egoalign import nudge
+from egoalign import recover
 from egoalign import replay
 from egoalign import sim
 
@@ -18,6 +23,8 @@ ENV_ID = 'egoalign/PickMug-v0'
 SIZE = 256
 # Room for gripper settling and a final hold on top of the demo.
 EXTRA_STEPS = 60
+# More room in a disturbed episode, to notice and redo the pick.
+RECOVERY_STEPS = 100
 
 
 class PickMugEnv(gymnasium.Env):
@@ -30,7 +37,8 @@ class PickMugEnv(gymnasium.Env):
     metadata = {'render_modes': ['rgb_array'], 'render_fps': 30}
 
     def __init__(self, demo, radius=None, size=SIZE, max_steps=None,
-                 render_mode='rgb_array', robot='panda'):
+                 render_mode='rgb_array', robot='panda', disturb=False,
+                 nudge_log=''):
         """Loads the demo.
 
         Args:
@@ -42,6 +50,10 @@ class PickMugEnv(gymnasium.Env):
                 plus EXTRA_STEPS.
             render_mode: Only 'rgb_array' is supported.
             robot: Key of `arms.ARMS`.
+            disturb: Adds one seeded `nudge.Nudge` to every episode. Mug
+                placements stay those of the undisturbed test.
+            nudge_log: Optional .jsonl file that gains one line per finished
+                disturbed episode, saying whether its nudge fired.
 
         Raises:
             ValueError: If the demo has no camera pose, its start pose is
@@ -57,7 +69,9 @@ class PickMugEnv(gymnasium.Env):
         self._radius = arms.ARMS[robot].radius if radius is None else radius
         self._size = size
         self._max_episode_steps = (max_steps
-                                   or 2 * len(self.traj) + EXTRA_STEPS)
+                                   or 2 * len(self.traj) + EXTRA_STEPS
+                                   + RECOVERY_STEPS * disturb)
+        self._disturb, self._nudge_log = disturb, nudge_log
         self._grasp_xy = self.traj.poses[augment.grasp_frame(self.traj), :2]
         augment.check_demo(self.traj, arms.ARMS[robot])
         start = replay.joint_path(self._build(self._grasp_xy), self.traj[:1])
@@ -86,6 +100,7 @@ class PickMugEnv(gymnasium.Env):
     def reset(self, *, seed=None, options=None):
         """Places the mug; `options['offset']` overrides the random offset."""
         super().reset(seed=seed)
+        self._seed = seed
         offset = (options or {}).get('offset')
         if offset is None:
             offset = self.np_random.uniform(-self._radius, self._radius, 2)
@@ -95,16 +110,34 @@ class PickMugEnv(gymnasium.Env):
         self._data = replay.reset(self._model, self._start)
         self._renderer = mujoco.Renderer(self._model, self._size, self._size)
         self._steps = 0
+        self.nudge = (nudge.Nudge(self.np_random, self.traj, offset,
+                                  self._radius) if self._disturb else None)
         return self._observe(), {'is_success': False,
                                  'offset': np.asarray(offset)}
 
+    def _log_nudge(self, success):
+        path = pathlib.Path(self._nudge_log)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a', encoding='utf-8') as f:
+            f.write(json.dumps({'seed': self._seed, 'kind': self.nudge.kind,
+                                'fired': self.nudge.fired,
+                                'success': success}) + '\n')
+
+    def recovery_actions(self):
+        """Corrective actions from here, using the mug's true position."""
+        return recover.plan(self._model, self.traj, self._data)
+
     def step(self, action):
         """Applies one control step."""
+        if self.nudge:
+            action = self.nudge.apply(self._model, self._data, action)
         replay.apply_action(self._data, action)
         mujoco.mj_step(self._model, self._data, self._substeps)
         self._steps += 1
         success = bool(sim.mug_height(self._data) >= replay.LIFT_SUCCESS)
         truncated = not success and self._steps >= self._max_episode_steps
+        if self.nudge and self._nudge_log and (success or truncated):
+            self._log_nudge(success)
         return (self._observe(), float(success), success, truncated,
                 {'is_success': success})
 

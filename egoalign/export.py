@@ -77,12 +77,16 @@ def load_trajectory(path):
     return traj, scene, str(data['instruction'])
 
 
-def save_rollout(path, rollout, instruction, fps, robot='panda'):
-    """Saves a rendered sim rollout (images, states, actions) as .npz."""
+def save_rollout(path, rollout, instruction, fps, *, robot='panda',
+                 kind='clean'):
+    """Saves a rendered sim rollout (images, states, actions) as .npz.
+
+    `kind` is 'clean' or the mistake the episode recovers from.
+    """
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(path, images=rollout.images, states=rollout.states,
                         actions=rollout.actions,
                         instruction=np.array(instruction), fps=np.array(fps),
-                        robot=np.array(robot))
+                        robot=np.array(robot), kind=np.array(kind))
     return path

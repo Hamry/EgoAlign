@@ -26,6 +26,8 @@ class EgoAlignEnvConfig(EnvConfig):
     robot: str = 'panda'
     radius: float | None = None
     size: int = env.SIZE
+    disturb: bool = False
+    nudge_log: str = ''
     features_map: dict[str, str] = dataclasses.field(default_factory=lambda: {
         'action': 'action',
         'agent_pos': 'observation.state',
@@ -48,4 +50,5 @@ class EgoAlignEnvConfig(EnvConfig):
     def gym_kwargs(self):
         """Arguments for `PickMugEnv`."""
         return {'demo': self.demo, 'radius': self.radius, 'size': self.size,
-                'robot': self.robot}
+                'robot': self.robot, 'disturb': self.disturb,
+                'nudge_log': self.nudge_log}
