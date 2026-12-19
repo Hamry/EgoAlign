@@ -10,6 +10,7 @@ from lerobot.configs import FeatureType
 from lerobot.configs import PolicyFeature
 from lerobot.envs.configs import EnvConfig
 
+from egoalign import arms
 from egoalign import env
 
 IMAGE_KEY = 'observation.images.camera1'
@@ -22,7 +23,8 @@ class EgoAlignEnvConfig(EnvConfig):
 
     task: str | None = 'PickMug-v0'
     demo: str = ''
-    radius: float = env.RADIUS
+    robot: str = 'panda'
+    radius: float | None = None
     size: int = env.SIZE
     features_map: dict[str, str] = dataclasses.field(default_factory=lambda: {
         'action': 'action',
@@ -30,9 +32,10 @@ class EgoAlignEnvConfig(EnvConfig):
         'pixels/camera1': IMAGE_KEY})
 
     def __post_init__(self):
+        size_q = (arms.ARMS[self.robot].dof + 1,)
         self.features = {
-            'action': PolicyFeature(FeatureType.ACTION, (8,)),
-            'agent_pos': PolicyFeature(FeatureType.STATE, (8,)),
+            'action': PolicyFeature(FeatureType.ACTION, size_q),
+            'agent_pos': PolicyFeature(FeatureType.STATE, size_q),
             'pixels/camera1': PolicyFeature(FeatureType.VISUAL,
                                             (self.size, self.size, 3))}
 
@@ -44,4 +47,5 @@ class EgoAlignEnvConfig(EnvConfig):
     @property
     def gym_kwargs(self):
         """Arguments for `PickMugEnv`."""
-        return {'demo': self.demo, 'radius': self.radius, 'size': self.size}
+        return {'demo': self.demo, 'radius': self.radius, 'size': self.size,
+                'robot': self.robot}

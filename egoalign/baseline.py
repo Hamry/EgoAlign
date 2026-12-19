@@ -6,6 +6,7 @@ the mug is and retargets the demo to it.
 
 import numpy as np
 
+from egoalign import arms
 from egoalign import augment
 from egoalign import replay
 from egoalign import sim
@@ -13,10 +14,10 @@ from egoalign import sim
 HOLD_FRAMES = 15
 
 
-def _actions(traj, offset):
-    """(T, 8) joint actions for the demo shifted by `offset`, or None."""
-    shifted = augment.retarget(traj, offset)
-    joints = replay.joint_path(sim.build(), shifted)
+def actions_for(traj, offset, robot):
+    """(T, dof + 1) joint actions for the demo shifted by `offset`, or None."""
+    shifted = augment.retarget(traj, offset, arms.ARMS[robot].clear_height)
+    joints = replay.joint_path(sim.build(robot=robot), shifted)
     if joints is None:
         return None
     joints, grip = replay.hold_on_grip_change(joints, shifted.gripper,
@@ -29,8 +30,9 @@ def run_episode(env, seed, oracle):
     """Runs one episode; returns (success, list of frames)."""
     obs, info = env.reset(seed=seed)
     frames = [obs['pixels']['camera1']]
-    actions = _actions(env.unwrapped.traj,
-                       info['offset'] if oracle else np.zeros(2))
+    actions = actions_for(env.unwrapped.traj,
+                          info['offset'] if oracle else np.zeros(2),
+                          env.unwrapped.robot)
     if actions is None:
         print(f'seed {seed}: placement unreachable, counted as a failure')
         return False, frames
