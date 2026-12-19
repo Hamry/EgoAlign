@@ -9,20 +9,20 @@ import pathlib
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 import numpy as np
 
-JOINTS = [f'joint{i}' for i in range(1, 8)]
 # smolvla_base declares camera1..3; a subset passes its feature check.
 IMAGE_KEY = 'observation.images.camera1'
 
 
-def features(height, width):
-    """LeRobot feature spec for POV image, 8-D state and 8-D action."""
+def features(height, width, size_q):
+    """LeRobot feature spec for POV image, `size_q`-D state and action."""
+    joints = [f'joint{i}' for i in range(1, size_q)]
     return {
         IMAGE_KEY: {'dtype': 'video', 'shape': (height, width, 3),
                     'names': ['height', 'width', 'channels']},
-        'observation.state': {'dtype': 'float32', 'shape': (8,),
-                              'names': JOINTS + ['gripper_width']},
-        'action': {'dtype': 'float32', 'shape': (8,),
-                   'names': JOINTS + ['gripper_close']},
+        'observation.state': {'dtype': 'float32', 'shape': (size_q,),
+                              'names': joints + ['gripper_position']},
+        'action': {'dtype': 'float32', 'shape': (size_q,),
+                   'names': joints + ['gripper_close']},
     }
 
 
@@ -37,11 +37,16 @@ def main():
     files = sorted(args.rollouts.glob('*.npz'))
     if not files:
         raise SystemExit(f'no rollouts in {args.rollouts}')
+    robots = {str(np.load(f).get('robot', 'panda')) for f in files}
+    if len(robots) > 1:
+        raise SystemExit(f'one dataset per robot, found {sorted(robots)}')
     first = np.load(files[0])
     height, width = first['images'].shape[1:3]
     dataset = LeRobotDataset.create(
-        args.repo_id, round(float(first['fps'])), features(height, width),
-        root=args.root, robot_type='panda', use_videos=True)
+        args.repo_id, round(float(first['fps'])),
+        features(height, width, first['actions'].shape[1]), root=args.root,
+        robot_type=robots.pop(),
+        use_videos=True)
     for path in files:
         ep = np.load(path)
         task = str(ep['instruction'])

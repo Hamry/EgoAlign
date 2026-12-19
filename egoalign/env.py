@@ -8,64 +8,71 @@ import gymnasium
 import mujoco
 import numpy as np
 
+from egoalign import arms
 from egoalign import augment
 from egoalign import export
 from egoalign import replay
 from egoalign import sim
 
 ENV_ID = 'egoalign/PickMug-v0'
-RADIUS, SIZE = 0.08, 256
+SIZE = 256
 # Room for gripper settling and a final hold on top of the demo.
 EXTRA_STEPS = 60
 
 
 class PickMugEnv(gymnasium.Env):
-    """Panda picking a mug placed at random around the demo's grasp point.
+    """Robot arm picking a mug placed at random around the demo's grasp point.
 
-    Actions are 7 absolute joint targets plus a gripper command (1 = closed).
-    An episode terminates once the mug has risen `replay.LIFT_SUCCESS`.
+    Actions are absolute joint targets plus a gripper command (1 = closed). An
+    episode terminates once the mug has risen `replay.LIFT_SUCCESS`.
     """
 
     metadata = {'render_modes': ['rgb_array'], 'render_fps': 30}
 
-    def __init__(self, demo, radius=RADIUS, size=SIZE, max_steps=None,
-                 render_mode='rgb_array'):
+    def __init__(self, demo, radius=None, size=SIZE, max_steps=None,
+                 render_mode='rgb_array', robot='panda'):
         """Loads the demo.
 
         Args:
             demo: Registered demo .npz (`egoalign process` or `egodex`).
-            radius: Half-width of the square of mug offsets [m].
+            radius: Half-width of the square of mug offsets [m]; defaults to
+                the arm's.
             size: Image side length [px].
             max_steps: Step limit; defaults to twice the demo length
                 plus EXTRA_STEPS.
             render_mode: Only 'rgb_array' is supported.
+            robot: Key of `arms.ARMS`.
 
         Raises:
-            ValueError: If the demo has no camera pose or its start pose is
-                unreachable.
+            ValueError: If the demo has no camera pose, its start pose is
+                unreachable, or it fails `augment.check_demo`.
         """
         self.traj, self._scene, self.task_description = (
             export.load_trajectory(demo))
         if 'cam_rot' not in self._scene:
             raise ValueError('demo has no camera registration')
+        self.robot = self._scene['robot'] = robot
         self.render_mode = render_mode
         self.metadata = {**self.metadata, 'render_fps': round(self.traj.fps)}
-        self._radius, self._size = radius, size
+        self._radius = arms.ARMS[robot].radius if radius is None else radius
+        self._size = size
         self._max_episode_steps = (max_steps
                                    or 2 * len(self.traj) + EXTRA_STEPS)
         self._grasp_xy = self.traj.poses[augment.grasp_frame(self.traj), :2]
+        augment.check_demo(self.traj, arms.ARMS[robot])
         start = replay.joint_path(self._build(self._grasp_xy), self.traj[:1])
         if start is None:
             raise ValueError('demo start pose is unreachable')
         self._start = start[0]
         self._renderer = None
+        size_q = (arms.ARMS[robot].dof + 1,)
         self.observation_space = gymnasium.spaces.Dict({
             'pixels': gymnasium.spaces.Dict({
                 'camera1': gymnasium.spaces.Box(0, 255, (size, size, 3),
                                                 np.uint8)}),
-            'agent_pos': gymnasium.spaces.Box(-np.inf, np.inf, (8,),
+            'agent_pos': gymnasium.spaces.Box(-np.inf, np.inf, size_q,
                                               np.float32)})
-        self.action_space = gymnasium.spaces.Box(-np.inf, np.inf, (8,),
+        self.action_space = gymnasium.spaces.Box(-np.inf, np.inf, size_q,
                                                  np.float32)
 
     def _build(self, mug_xy):

@@ -1,8 +1,9 @@
-"""Franka Panda kinematic model in MuJoCo with damped least-squares IK."""
+"""Robot arm kinematics in MuJoCo with damped least-squares IK."""
 
 import mujoco
 import numpy as np
 
+from egoalign import arms
 from egoalign import taskspace
 
 # Capsule Panda from Franka's modified DH; table top at z=0.
@@ -68,11 +69,14 @@ def _converged(err, pos_tol, rot_tol):
                 and np.linalg.norm(err[3:]) < rot_tol)
 
 
-READY = np.array([0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785])
+READY = np.array(arms.ARMS['panda'].ready)
 
 
 class Panda:
-    """Kinematics, IK and collision queries for a single robot instance."""
+    """Kinematics, IK and collision queries for the arm in a model.
+
+    Named for the default arm; works for every entry of `arms.ARMS`.
+    """
 
     def __init__(self, model=None):
         """Wraps `model` (default: the capsule Panda); arm joints come first.
@@ -82,14 +86,15 @@ class Panda:
         """
         if model is None:
             model = mujoco.MjModel.from_xml_string(PANDA_XML)
-        hinge = model.jnt_type[:7] == mujoco.mjtJoint.mjJNT_HINGE
-        if not hinge.all() or list(model.jnt_dofadr[:7]) != list(range(7)):
-            raise ValueError('first 7 joints must be the arm hinges')
+        self.dof = n = arms.of(model).dof
+        hinge = model.jnt_type[:n] == mujoco.mjtJoint.mjJNT_HINGE
+        if not hinge.all() or list(model.jnt_dofadr[:n]) != list(range(n)):
+            raise ValueError(f'first {n} joints must be the arm hinges')
         self.model = model
         self.data = mujoco.MjData(model)
         if model.nkey:
             mujoco.mj_resetDataKeyframe(model, self.data, 0)
-        self.lo, self.hi = model.jnt_range[:7].T
+        self.lo, self.hi = model.jnt_range[:n].T
         self._tcp = model.site('tcp').id
         self._table = model.geom('table').id
         arm_root = model.body_rootid[model.jnt_bodyid[0]]
@@ -97,7 +102,7 @@ class Panda:
 
     def forward(self, q):
         """Sets joints and runs kinematics plus collision detection."""
-        self.data.qpos[:7] = q
+        self.data.qpos[:self.dof] = q
         mujoco.mj_fwdPosition(self.model, self.data)
 
     def tcp_pose(self):
@@ -106,11 +111,11 @@ class Panda:
                 self.data.site_xmat[self._tcp].reshape(3, 3).copy())
 
     def jacobian(self):
-        """Returns the (6, 7) world-frame TCP Jacobian at the current state."""
+        """Returns the (6, dof) world-frame TCP Jacobian at this state."""
         nv = self.model.nv
         jacp, jacr = np.zeros((3, nv)), np.zeros((3, nv))
         mujoco.mj_jacSite(self.model, self.data, jacp, jacr, self._tcp)
-        return np.vstack([jacp, jacr])[:, :7]
+        return np.vstack([jacp, jacr])[:, :self.dof]
 
     def pose_error(self, pos, rot):
         """Returns (6,) world-frame [position, rotvec] error to target."""
@@ -127,7 +132,7 @@ class Panda:
 
         Args:
             pose: (6,) target x, y, z, roll, pitch, yaw.
-            seed: (7,) initial joint configuration.
+            seed: (dof,) initial joint configuration.
             iters: Maximum iterations.
             pos_tol: Position tolerance [m].
             rot_tol: Rotation tolerance [rad].
@@ -150,10 +155,15 @@ class Panda:
         self.forward(q)
         return q, _converged(self.pose_error(pos, rot), pos_tol, rot_tol)
 
-    def collisions(self):
-        """Labels arm contacts 'self' (arm-arm) or 'table'; ignores the rest."""
+    def collisions(self, data=None):
+        """Labels arm contacts 'self' (arm-arm) or 'table'; ignores the rest.
+
+        Args:
+            data: Running simulation to inspect; defaults to the last `forward`.
+        """
+        data = self.data if data is None else data
         labels = []
-        for c in self.data.contact[:self.data.ncon]:
+        for c in data.contact[:data.ncon]:
             arm1, arm2 = self._arm[c.geom1], self._arm[c.geom2]
             if arm1 and arm2:
                 labels.append('self')

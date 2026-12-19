@@ -1,4 +1,4 @@
-"""MuJoCo scene: Menagerie Franka Panda, table, mug and a POV camera.
+"""MuJoCo scene: a Menagerie robot arm, table, mug and a POV camera.
 
 The mug is a 6x6x10 cm box stand-in: flat faces give the pads a stable grasp.
 """
@@ -11,13 +11,14 @@ from xml.etree import ElementTree
 import mujoco
 import numpy as np
 
+from egoalign import arms
+
 MENAGERIE_SHA = '71f066ad0be9cd271f7ed58c030243ef157af9f4'
 _RAW = ('https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/'
-        f'{MENAGERIE_SHA}/franka_emika_panda/')
+        f'{MENAGERIE_SHA}/')
 
 MUG_HALF_WIDTH, MUG_HALF_HEIGHT = 0.03, 0.05
-TCP_OFFSET = 0.1034
-GRIP_GAIN_SCALE = 3.0
+TCP_OFFSET = arms.ARMS['panda'].tcp_pos[2]
 # OpenCV camera (x right, y down, z forward) to MuJoCo camera (z backward).
 CV_TO_MJ = np.diag([1.0, -1.0, -1.0])
 
@@ -33,23 +34,55 @@ def _write(dst, data):
     tmp.replace(dst)
 
 
-def panda_xml():
-    """Returns the cached Menagerie panda.xml, downloading it if missing."""
+def menagerie_xml(folder, name):
+    """Returns a cached Menagerie model file, downloading it if missing."""
     root = pathlib.Path(os.environ.get(
         'EGOALIGN_CACHE', pathlib.Path.home() / '.cache' / 'egoalign'))
-    root = root / f'menagerie_panda_{MENAGERIE_SHA[:8]}'
-    xml = root / 'panda.xml'
+    root = root / f'menagerie_{MENAGERIE_SHA[:8]}' / folder
+    url = f'{_RAW}{folder}/'
+    xml = root / name
     if xml.exists():
         return xml
     (root / 'assets').mkdir(parents=True, exist_ok=True)
-    text = _download(_RAW + 'panda.xml')
-    for mesh in ElementTree.fromstring(text).iter('mesh'):
-        dst = root / 'assets' / mesh.get('file')
+    text = _download(url + name)
+    for asset in ElementTree.fromstring(text).iterfind('.//asset/*[@file]'):
+        dst = root / 'assets' / asset.get('file')
         if not dst.exists():
-            _write(dst, _download(_RAW + 'assets/' + mesh.get('file')))
-    _write(root / 'LICENSE', _download(_RAW + 'LICENSE'))
+            _write(dst, _download(url + 'assets/' + asset.get('file')))
+    _write(root / 'LICENSE', _download(url + 'LICENSE'))
     _write(xml, text)  # Written last: marks the cache complete.
     return xml
+
+
+def panda_xml():
+    """Returns the cached Menagerie panda.xml."""
+    return menagerie_xml('franka_emika_panda', 'panda.xml')
+
+
+def _arm_spec(name):
+    """Loads arm `name` with its gripper, a 'tcp' site and a name marker."""
+    arm = arms.ARMS[name]
+    spec = mujoco.MjSpec.from_file(str(menagerie_xml(arm.folder, arm.xml)))
+    if arm.compensated:
+        spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
+        spec.option.impratio = 10
+    if arm.gripper:
+        gripper = mujoco.MjSpec.from_file(str(menagerie_xml(*arm.gripper)))
+        spec.delete(spec.keys[0])  # Its pose lacks the gripper's joints.
+        spec.attach(gripper, site=spec.site('attachment_site'),
+                    prefix='gripper-')
+    spec.add_text(name='arm', data=name)
+    spec.body(arm.tcp_body).add_site(name='tcp', pos=arm.tcp_pos,
+                                     quat=arm.tcp_quat)
+    spec.worldbody.first_body().pos = arm.base
+    if arm.compensated:
+        for body in spec.bodies[1:]:
+            body.gravcomp = 1
+    grip = spec.actuators[-1]
+    grip.gainprm[0] *= arm.grip_gain
+    grip.biasprm[1] *= arm.grip_gain
+    grip.biasprm[2] *= arm.grip_gain
+    return spec
 
 
 def camera_quat(rot_cv):
@@ -60,7 +93,7 @@ def camera_quat(rot_cv):
 
 
 def build(mug_xy=(0.5, 0.0), cam_pos=(1.0, 0.0, 0.6), cam_rot=None,
-          hfov_deg=65.0, width=320, height=240):
+          hfov_deg=65.0, width=320, height=240, robot='panda'):
     """Compiles the scene.
 
     Args:
@@ -71,22 +104,22 @@ def build(mug_xy=(0.5, 0.0), cam_pos=(1.0, 0.0, 0.6), cam_rot=None,
         hfov_deg: Camera horizontal field of view [deg].
         width: Render width [px], used for the vertical FOV.
         height: Render height [px].
+        robot: Key of `arms.ARMS`.
 
     Returns:
         A compiled `mujoco.MjModel`.
     """
-    spec = mujoco.MjSpec.from_file(str(panda_xml()))
-    spec.body('hand').add_site(name='tcp', pos=[0, 0, TCP_OFFSET])
-    # Stock gripper servo squeezes ~3 N; stiffen it for dynamic lifts.
-    grip = spec.actuator('actuator8')
-    grip.gainprm[0] *= GRIP_GAIN_SCALE
-    grip.biasprm[1] *= GRIP_GAIN_SCALE
-    grip.biasprm[2] *= GRIP_GAIN_SCALE
+    spec = _arm_spec(robot)
     world = spec.worldbody
     world.add_light(pos=[0.5, 0, 1.5], dir=[0, 0, -1], diffuse=[0.8] * 3)
     world.add_geom(name='table', type=mujoco.mjtGeom.mjGEOM_BOX,
                    pos=[0.5, 0, -0.025], size=[0.6, 0.6, 0.025],
                    rgba=[0.55, 0.4, 0.3, 1])
+    x, y, riser = arms.ARMS[robot].base
+    if riser:  # Drawn only; nothing collides with it.
+        world.add_geom(name='riser', type=mujoco.mjtGeom.mjGEOM_BOX,
+                       pos=[x, y, riser / 2], size=[0.05, 0.05, riser / 2],
+                       contype=0, conaffinity=0, rgba=[0.4, 0.4, 0.4, 1])
     mug = world.add_body(name='mug', pos=[*mug_xy, MUG_HALF_HEIGHT])
     mug.add_freejoint(name='mug')
     mug.add_geom(name='mug', type=mujoco.mjtGeom.mjGEOM_BOX,
