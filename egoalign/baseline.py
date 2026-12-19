@@ -1,7 +1,9 @@
 """Reference scores a fine-tuned policy must be read against.
 
 `blind` replays the demo unchanged, ignoring the mug; `oracle` is told where
-the mug is and retargets the demo to it.
+the mug is and retargets the demo to it. In a disturbed test the oracle also
+replans once after the disturbance; `no reaction` is the oracle that does not.
+`hover` is an oracle that uses the hover planner throughout.
 """
 
 import numpy as np
@@ -25,23 +27,34 @@ def _actions(traj, offset):
     return np.vstack([actions, np.repeat(actions[-1:], HOLD_FRAMES, 0)])
 
 
-def run_episode(env, seed, oracle):
-    """Runs one episode; returns (success, list of frames)."""
+def run_episode(env, seed, oracle, react=True, hover=False):
+    """Runs one episode; returns (success, list of frames).
+
+    `react` lets the oracle replan once a disturbance is over; `hover` has it
+    follow `recover.plan` from the start.
+    """
     obs, info = env.reset(seed=seed)
     frames = [obs['pixels']['camera1']]
-    actions = _actions(env.unwrapped.traj,
-                       info['offset'] if oracle else np.zeros(2))
+    actions = (env.unwrapped.recovery_actions() if hover else
+               _actions(env.unwrapped.traj,
+                        info['offset'] if oracle else np.zeros(2)))
     if actions is None:
         print(f'seed {seed}: placement unreachable, counted as a failure')
         return False, frames
-    for action in actions:
-        obs, _, done, truncated, info = env.step(action)
+    pending = env.unwrapped.nudge if oracle and react else None
+    actions = list(actions)
+    while actions:
+        obs, _, done, truncated, info = env.step(actions.pop(0))
         frames.append(obs['pixels']['camera1'])
         if done or truncated:
             break
+        if pending and pending.done:
+            pending, recovery = None, env.unwrapped.recovery_actions()
+            actions = actions if recovery is None else list(recovery)
     return info['is_success'], frames
 
 
-def score(env, episodes, seed, oracle):
+def score(env, episodes, seed, oracle, react=True, hover=False):
     """Returns a success flag per episode, seeded `seed`, `seed` + 1, ..."""
-    return [run_episode(env, seed + i, oracle)[0] for i in range(episodes)]
+    return [run_episode(env, seed + i, oracle, react, hover)[0]
+            for i in range(episodes)]
