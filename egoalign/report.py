@@ -94,13 +94,15 @@ def verdict(normal, disturbed, target):
             'cannot show that the policy is safe or ready to deploy.')
 
 
-def _baselines(paths, seed, n, radius):
+def _baselines(paths, seed, n, radius, robot):
     """Reference rates as {disturb: {name: Rate}}, for matching tests only."""
     found = {False: {}, True: {}}
     for path in paths:
         data = json.loads(path.read_text())
         if data['seed'] != seed or data['radius'] != radius:
             raise ValueError(f'{path} used another seed or radius')
+        if data.get('robot', robot) != robot:
+            raise ValueError(f'{path} is for {data["robot"]}, not {robot}')
         for name, wins in data['scores'].items():
             if len(wins) != n:
                 raise ValueError(f'{path} has {len(wins)} episodes, not {n}')
@@ -257,7 +259,8 @@ def _chain_section(tests):
             + '</details></section>')
 
 
-def build(normal, disturbed, baselines, seed, radius, title, target):
+def build(normal, disturbed, baselines, seed, radius, title, target,
+          robot='panda'):
     """Returns the report page.
 
     Args:
@@ -268,6 +271,7 @@ def build(normal, disturbed, baselines, seed, radius, title, target):
         radius: Half-width of the square of mug offsets [m].
         title: Page title.
         target: Success rate needed per task.
+        robot: Key of `arms.ARMS` that was tested.
 
     Raises:
         ValueError: If the results do not describe the same test episodes.
@@ -279,7 +283,7 @@ def build(normal, disturbed, baselines, seed, radius, title, target):
     if tests[-1][1].shape != tests[0][1].shape:
         raise ValueError('normal and disturbed tests differ in length or runs')
     offsets, kinds = episodes(seed, count, radius)
-    references = _baselines(baselines, seed, count, radius)
+    references = _baselines(baselines, seed, count, radius, robot)
     rates = [rate(runs) for _, runs, _ in tests]
     css, headline, why = verdict(rates[0], rates[1] if disturbed else None,
                                  target)

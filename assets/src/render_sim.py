@@ -15,6 +15,7 @@ import numpy as np
 ROOT = pathlib.Path(__file__).parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / 'cloud')]
 # pylint: disable=wrong-import-position
+from egoalign import arms
 from egoalign import augment
 from egoalign import replay
 from egoalign import sim
@@ -52,7 +53,7 @@ def film(traj, offset, size, eye, target, hfov_deg, every):
     """
     mug_xy = tuple(np.add(MUG, offset))
     model = build(mug_xy, size, eye, target, hfov_deg)
-    moved = augment.retarget(traj, offset)
+    moved = augment.retarget(traj, offset, arms.of(model).clear_height)
     path = replay.joint_path(model, moved)
     if path is None:
         raise RuntimeError(f'motion is unreachable with the mug at {mug_xy}')

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Does recovery data help? 50 clean episodes vs 25 clean + 25 recoveries.
+# An "arm" here is a training set, as in a trial; ROBOT picks the robot arm.
 # Both arms use the hover planner, so only the mistakes differ.
 # Rules: same demo, episode count, steps and training seeds; every policy is
 # scored on the same 100 normal and 100 disturbed placements, looking at the
@@ -14,15 +15,22 @@
 # mistakes. It shows how much of any gain comes from varied starts alone:
 #   egoalign compare WORK... --arms varied recovery
 # Finished stages are skipped, so rerun the same command after a stop.
-#   DEMO=cup.npz bash cloud/run_recovery.sh
+#   DEMO=cup.npz ROBOT=so101 bash cloud/run_recovery.sh
+#   DEMO=cup.npz ROBOT=panda-v1 bash cloud/run_recovery.sh
+#                     # the published result, made with the first Panda motion
 #   DEMO=cup.npz STEPS=100 TEST=2 EPISODES=6 SEEDS=1 WORK=smoke \
 #     bash cloud/run_recovery.sh                     # smoke test
 #   DEMO=cup.npz ONLY=disturbed bash cloud/run_recovery.sh
 #                     # disturbed test of policies already trained in WORK
+# A WORK folder from before ROBOT existed stops with "made with other settings".
+# If its demo and settings are otherwise the same, add this to the end of the
+# line in its settings.txt, then rerun with ROBOT=panda-v1:
+#    robot=panda-v1 radius=0.08
 # To split over machines, give each its own SEEDS and its own WORK folder;
 # two machines must never share one. Then copy the folders together and run:
 #   egoalign compare WORK1 WORK2 WORK3
 #   egoalign report WORK1 WORK2 WORK3 --arm recovery --seed 20000 \
+#     --robot ROBOT \
 #     --baselines WORK1/base_*.json
 set -euo pipefail
 
@@ -36,6 +44,7 @@ WORK="${WORK:-recovery}"
 TEST="${TEST:-100}"
 TEST_SEED=20000
 ONLY="${ONLY:-}"
+ROBOT="${ROBOT:-panda}"
 export MUJOCO_GL="${MUJOCO_GL:-egl}"
 
 ldconfig -p | grep -q 'libEGL.so.1' || {
@@ -46,12 +55,17 @@ VENV="${VENV:-$HOME/egoalign-venv}"
 [[ -x "$VENV/bin/python" ]] || python3 -m venv "$VENV"
 export PATH="$VENV/bin:$PATH"
 pip install -q -e . "lerobot[smolvla,dataset]==0.6.1"
+# Half-width of the mug area [m]; the same for data, baselines and test.
+RADIUS="${RADIUS:-$(python -c "
+from egoalign import arms
+print(arms.ARMS['$ROBOT'].radius)")}"
 mkdir -p "$WORK"
 
 # Results made with different settings must not mix in one folder.
 disturbance="$(python -c 'from egoalign import nudge; print(nudge.VERSION)')"
 settings="demo=$(sha256sum < "$DEMO" | cut -c1-64) steps=$STEPS \
-episodes=$EPISODES test=$TEST test_seed=$TEST_SEED disturbance=$disturbance"
+episodes=$EPISODES test=$TEST test_seed=$TEST_SEED disturbance=$disturbance \
+robot=$ROBOT radius=$RADIUS"
 if [[ ! -f "$WORK/settings.txt" ]]; then
   if [[ -n "$(ls -A "$WORK")" ]]; then
     echo "$WORK has files but no settings.txt, so its settings are unknown." >&2
@@ -84,8 +98,8 @@ python -c "
 from lerobot.configs.parser import load_plugin
 load_plugin('egoalign.lerobot_plugin')
 from lerobot.envs.factory import make_env, make_env_config
-make_env(make_env_config('egoalign', demo='$DEMO', disturb=True)
-         )['egoalign'][0].reset()"
+make_env(make_env_config('egoalign', demo='$DEMO', robot='$ROBOT',
+                         radius=$RADIUS, disturb=True))['egoalign'][0].reset()"
 
 once() {  # once NAME COMMAND...: runs the command unless NAME is marked done.
   local mark="$WORK/.done_$1"
@@ -105,13 +119,8 @@ dataset() {  # dataset ARM
   esac
   rm -rf "$WORK/$1/rollouts" "$WORK/$1/dataset"
   egoalign augment "$DEMO" --episodes "$EPISODES" "${shares[@]}" \
-    --planner hover --out "$WORK/$1/rollouts"
-  local made
-  made="$(find "$WORK/$1/rollouts" -name '*.npz' | wc -l)"
-  [[ "$made" == "$EPISODES" ]] || {
-    echo "$1: only $made of $EPISODES episodes" >&2
-    exit 1
-  }
+    --planner hover --robot "$ROBOT" --radius "$RADIUS" \
+    --out "$WORK/$1/rollouts"
   python cloud/to_lerobot.py "$WORK/$1/rollouts" --root "$WORK/$1/dataset"
 }
 
@@ -138,16 +147,19 @@ evaluate() {  # evaluate ARM SEED DISTURB
     --policy.device=cuda --policy.n_action_steps=10 \
     --env.discover_packages_path=egoalign.lerobot_plugin \
     --env.type=egoalign --env.demo="$DEMO" --env.disturb="$3" \
+    --env.robot="$ROBOT" --env.radius="$RADIUS" \
     --env.nudge_log="$out/nudges.jsonl" \
     --eval.n_episodes="$TEST" --eval.batch_size=1 --seed="$TEST_SEED" \
     --output_dir="$out"
 }
 
 once "base_disturbed_v$disturbance" egoalign baseline "$DEMO" \
+  --robot "$ROBOT" --radius "$RADIUS" \
   --episodes "$TEST" --seed "$TEST_SEED" --disturb \
   --json "$WORK/base_disturbed.json"
 if [[ "$ONLY" != disturbed ]]; then
   once base_normal egoalign baseline "$DEMO" --episodes "$TEST" \
+    --robot "$ROBOT" --radius "$RADIUS" \
     --seed "$TEST_SEED" --json "$WORK/base_normal.json"
   for arm in $ARMS; do
     once "data_$arm" dataset "$arm"
@@ -164,7 +176,8 @@ for seed in $SEEDS; do
 done
 for arm in $ARMS; do
   egoalign report "$WORK" --arm "$arm" --baselines "$WORK"/base_*.json \
-    --seed "$TEST_SEED" --title "SmolVLA, $arm data" \
+    --seed "$TEST_SEED" --robot "$ROBOT" --radius "$RADIUS" \
+    --title "SmolVLA on $ROBOT, $arm data" \
     --out "$WORK/report_$arm.html"
 done
 if [[ "$ARMS" == *clean* && "$ARMS" == *recovery* ]]; then

@@ -77,6 +77,17 @@ def check_demo(traj, arm):
             f'{replay.LIFT_SUCCESS:.2f} m')
 
 
+def prepare(traj, scene_kwargs, radius):
+    """Checks the demo; returns (arm, radius), the latter never None.
+
+    Raises:
+        ValueError: As for `check_demo`.
+    """
+    arm = arms.ARMS[(scene_kwargs or {}).get('robot', 'panda')]
+    check_demo(traj, arm)
+    return arm, arm.radius if radius is None else radius
+
+
 def region(offset_x, radius):
     """Third of the mug area that `offset_x` falls in, seen from the arm."""
     return REGIONS[int(np.digitize(offset_x, [-radius / 3, radius / 3]))]
@@ -113,9 +124,7 @@ def generate(traj, n, scene_kwargs=None, radius=None, seed=0, hold_frames=15,
     Raises:
         ValueError: As for `check_demo`.
     """
-    arm = arms.ARMS[(scene_kwargs or {}).get('robot', 'panda')]
-    check_demo(traj, arm)
-    radius = arm.radius if radius is None else radius
+    arm, radius = prepare(traj, scene_kwargs, radius)
     tally = collections.Counter() if tally is None else tally
     rng = np.random.default_rng(seed)
     src = traj.poses[grasp_frame(traj), :2]

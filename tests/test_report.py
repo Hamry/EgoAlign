@@ -7,11 +7,14 @@ import sys
 import numpy as np
 import pytest
 
+from egoalign import baseline
 from egoalign import cli
 from egoalign import compare
 from egoalign import env
+from egoalign import export
 from egoalign import nudge
 from egoalign import report
+from egoalign import sim
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / 'cloud'))
 import make_synthetic_demo  # pylint: disable=wrong-import-position
@@ -63,6 +66,47 @@ def test_recomputed_episodes_match_the_env_draws(tmp_path, monkeypatch):
         np.testing.assert_allclose(offsets[i], info['offset'])
         assert kinds[i] == picks.nudge.kind
     picks.close()
+
+
+@pytest.mark.parametrize('oracle_wins', [True, False])
+def test_min_oracle_stops_after_writing_the_scores(tmp_path, monkeypatch,
+                                                   oracle_wins):
+    demo = tmp_path / 'demo.npz'
+    monkeypatch.setattr(sys, 'argv', ['make_synthetic_demo', str(demo)])
+    make_synthetic_demo.main()
+
+    def score(_, episodes, __, oracle, ___, hover):
+        # Only the oracle may decide, not the hover planner scored after it.
+        return [oracle and hover != oracle_wins] * episodes
+    monkeypatch.setattr(baseline, 'score', score)
+    scores = tmp_path / 'scores.json'
+    args = ['baseline', str(demo), '--episodes', '2', '--min-oracle', '0.7',
+            '--json', str(scores)]
+    if oracle_wins:
+        cli.main(args)
+    else:
+        with pytest.raises(SystemExit, match='oracle is below 70%'):
+            cli.main(args)
+    assert json.loads(scores.read_text())['scores']['oracle'] == (
+        [oracle_wins] * 2)
+
+
+def test_baseline_scores_carry_the_arms_own_area(tmp_path):
+    demo = export.save_demo(
+        tmp_path / 'demo.npz', make_synthetic_demo.scripted_pick((0.5, 0.0)),
+        {'hfov_deg': 65.0, 'cam_pos': (1.0, 0.0, 0.6),
+         'cam_rot': sim.look_at((1.0, 0.0, 0.6), (0.5, 0.0, 0.05))}, 'pick')
+    scores, page = tmp_path / 'scores.json', tmp_path / 'report.html'
+    cli.main(['baseline', str(demo), '--robot', 'so101', '--episodes', '1',
+              '--seed', '7', '--json', str(scores)])
+    data = json.loads(scores.read_text())
+    assert (data['robot'], data['radius']) == ('so101', 0.06)
+    args = ['report', str(_eval(tmp_path / 'a.json', [True])), '--baselines',
+            str(scores), '--seed', '7', '--out', str(page), '--robot']
+    cli.main(args + ['so101'])
+    assert page.exists()
+    with pytest.raises(SystemExit, match='ur5e'):
+        cli.main(args + ['ur5e', '--radius', '0.06'])
 
 
 def test_unequal_run_counts_are_rejected(tmp_path):

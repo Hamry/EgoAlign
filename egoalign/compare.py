@@ -8,7 +8,8 @@ from egoalign import nudge
 from egoalign import recover
 from egoalign import report
 
-ARMS = ('clean', 'recovery', 'varied')
+# Training sets, called arms of the experiment; not robots.
+SETS = ('clean', 'recovery', 'varied')
 RESAMPLES = 10000
 # May differ between runs; 'eval' has a batch size set by the machine.
 _FREE = ('seed', 'output_dir', 'job_name', 'resume', 'checkpoint_path', 'eval')

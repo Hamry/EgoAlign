@@ -233,3 +233,16 @@ ai-docs/*
 !ai-docs/.gitkeep
 egoalign_data/
 .scratch/
+
+# EgoAlign outputs and demos; EgoDex data must never be committed.
+/work*/
+/rollouts*/
+/recovery*/
+/motions*/
+/demo/
+/report*.html
+/marker.png
+*.npz
+*.npy
+*.hdf5
+*.safetensors

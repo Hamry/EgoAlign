@@ -4,9 +4,12 @@ A control for `recover`: it shows how much of the benefit of recovery data
 comes from varied starts alone. The hand is open and empty, the mug is still.
 """
 
+import collections
+
 import mujoco
 import numpy as np
 
+from egoalign import arms
 from egoalign import augment
 from egoalign import recover
 from egoalign import replay
@@ -24,9 +27,11 @@ def _start(panda, traj, radius, rng):
 
     The approach aims at a random spot unrelated to the mug.
     """
-    aimed = augment.retarget(traj, rng.uniform(-radius, radius, 2))
+    arm = arms.of(panda.model)
+    aimed = augment.retarget(traj, rng.uniform(-radius, radius, 2),
+                             arm.clear_height)
     step = rng.integers(0, augment.grasp_frame(traj) + 1)
-    noise = rng.uniform(-NOISE_RAD, NOISE_RAD, 7)
+    noise = rng.uniform(-NOISE_RAD, NOISE_RAD, arm.dof)
     joints = replay.joint_path(panda.model, aimed[:step + 1])
     if joints is None:
         return None
@@ -36,17 +41,23 @@ def _start(panda, traj, radius, rng):
 
 
 def _touching(model, data):
-    """Whether the arm touches the mug or the table."""
+    """Whether the arm touches itself, the mug or the table."""
+    if 'self' in robot.Panda(model).collisions(data):
+        return True
     scene = {model.geom(name).id for name in ('mug', 'table')}
     return any(len(scene & set(pair)) == 1
                for pair in data.contact.geom.tolist())
 
 
-def generate(traj, n, scene_kwargs=None, radius=0.08, seed=0, size=256):
+def generate(traj, n, scene_kwargs=None, radius=None, seed=0, size=256,
+             tally=None):
     """Yields up to `n` successful (KIND, mug xy, Rollout) picks.
 
-    Gives up after 4 * n attempts, like `recover.generate`.
+    Gives up after 4 * n attempts, like `recover.generate`. `radius`, `tally`
+    and the errors raised are as for `augment.generate`.
     """
+    _, radius = augment.prepare(traj, scene_kwargs, radius)
+    tally = collections.Counter() if tally is None else tally
     rng = np.random.default_rng([seed, 3])  # Streams 1, 2: `recover`.
     src = traj.poses[augment.grasp_frame(traj), :2]
     found = 0
@@ -64,10 +75,14 @@ def generate(traj, n, scene_kwargs=None, radius=0.08, seed=0, size=256):
         mujoco.mj_forward(model, data)
         if _touching(model, data):
             continue
+        # Rejected starts are not tallied: they say nothing about the mug.
+        where = augment.region(mug_xy[0] - src[0], radius)
         actions = recover.plan(model, traj, data)
         if actions is None:
+            tally[where, False] += 1
             continue
         rollout = recover.record(model, data, actions, substeps, size)
+        tally[where, rollout.success] += 1
         if rollout.success:
             found += 1
             yield KIND, mug_xy, rollout

@@ -1,7 +1,7 @@
 # Choose your robot
 
-Pass `--robot` to `egoalign augment` and `egoalign baseline`, `ROBOT=` to
-`cloud/run_all.sh`, or `--env.robot=` to `lerobot-eval`. Models come from
+Pass `--robot` to `egoalign augment`, `baseline` and `report`, `ROBOT=` to the
+scripts in `cloud/`, or `--env.robot=` to `lerobot-eval`. Models come from
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) and are
 downloaded, with their licences, on first use. Settings are in
 [`egoalign/arms.py`](../egoalign/arms.py).
@@ -15,16 +15,21 @@ downloaded, with their licences, on first use. Settings are in
 | Mug area, each way from the demo's mug | 8 cm | 8 cm | 8 cm | 6 cm |
 | Gravity compensation, low-slip contacts | no | yes | yes | stock model |
 | Gripper stiffness | 3x stock | stock | stock | stock |
-| Final pose held in training episodes | no | 0.5 s | 0.5 s | 0.5 s |
+| Final pose held, plain planner | no | 0.5 s | 0.5 s | 0.5 s |
 
 The gripper state is the sum of the finger joints: metres on the Panda, radians
 on the others. `panda-v1` is the Panda as first published; see below.
+
+The plain planner is `augment`'s default and shifts the demo gradually.
+`cloud/run_all.sh` uses the hover planner with recoveries instead. Those
+episodes hold the final pose for 0.5 s on every arm.
 
 ## Simulation scores
 
 Mugs lifted 10 cm, out of 100 random positions in each arm's mug area (seed
 5000). "Blind" replays the demo; "oracle" is told where the mug is; "kept" is
-how many of 100 `augment` attempts (seed 0) became training episodes.
+how many of 100 `augment` attempts (seed 0, plain planner, no recoveries) became
+training episodes.
 
 | | Synthetic demo: blind / oracle / kept | EgoDex cup: blind / oracle / kept |
 |---|---|---|
@@ -38,14 +43,29 @@ The SO-101 was tested within 6 cm of the demo's mug and the others within 8 cm,
 so its scores can't be compared with theirs. The rest compare settings as much
 as robots, so don't read them as a ranking.
 
+With `--disturb`, each episode has one problem: the mug slides, the arm is
+pushed, or the grip opens early in the lift. The oracle makes one new plan
+afterwards. On the EgoDex cup (100 positions, seed 20000) it recovered from:
+
+| | Slide | Push | Grip opened | All |
+|---|---|---|---|---|
+| `panda` | 32/32 | 38/39 | 29/29 | 99 |
+| `ur5e` | 29/32 | 33/39 | 28/29 | 90 |
+| `xarm7` | 32/32 | 39/39 | 29/29 | 100 |
+| `so101`, smaller area | 32/32 | 36/39 | 6/29 | 74 |
+
+When the SO-101's grip opens, the mug often tips or shifts, and the second grasp
+misses. Read its disturbed scores against this 74, not against 100.
+
 ## When EgoAlign stops or drops an episode
 
 - **Demo:** the tool must spend at least 0.35 s above 14 cm before the grasp.
   The path shifts sideways to the new mug position only in that time, clear of
   the mug. Other demos are rejected.
-- **Self-contact:** `augment` drops an episode if the arm touches itself. Only
-  the SO-101 did in our runs, when lifting mugs close to its base. The oracle
-  and policy scores don't check this.
+- **Self-contact:** `augment` drops an episode, recoveries included, if the arm
+  touches itself. In our test of ordinary picks only the SO-101 did, when
+  lifting mugs close to its base. The oracle and policy scores don't check
+  this.
 - **Gaps:** `augment` fails if the near, middle or far third of the mug area
   keeps under half of its attempts (ignored below 4 attempts). Shrink
   `--radius` (`RADIUS=`) for data and test alike, or accept the gap with
@@ -53,9 +73,11 @@ as robots, so don't read them as a ranking.
 
 ## Know before you train
 
-- **SO-101 reach:** on the synthetic demo it can't reach most of the far third,
-  so `augment` stops there; `--radius 0.03` works. Its five joints also rule out
-  motions that tilt the gripper sideways.
+- **SO-101 reach:** place the mug 0.40-0.45 m from the robot origin in your own
+  recordings. The synthetic demo's mug is at 0.50 m, where the arm can't reach
+  most of the far third, so `augment` stops; `--radius 0.03` works. That means
+  `SYNTHETIC=1 ROBOT=so101` needs `RADIUS=0.03`. The arm's five joints also rule
+  out motions that tilt the gripper sideways.
 - **SO-101 speed:** the peak commanded joint speed on the EgoDex cup is
   3.7 rad/s within 6 cm. The [datasheet][servo] of its 7.4 V STS3215 servo
   lists 5.4 rad/s at 7.4 V and 4.4 rad/s at 6 V, both with no load. We found no
@@ -64,17 +86,29 @@ as robots, so don't read them as a ranking.
   is drawn but can't be hit.
 - **Not tested:** any real robot.
 
-## Reproducing the first published run
+## Reproducing earlier runs
 
 The first SmolVLA run (62/100) used a Panda that shifted sideways until the
 grasp, so it clipped many far mugs and kept few of them for training. To repeat
 its training settings:
 
 ```bash
-ROBOT=panda-v1 MIN_REGION=0 DEMO=cup.npz bash cloud/run_all.sh
+ROBOT=panda-v1 MIN_REGION=0 RECOVERIES=0 DEMO=cup.npz bash cloud/run_all.sh
 ```
 
-The script ends with a 20-position test. The 62/100 came from a separate
-`lerobot-eval` run of 100 positions with `--seed=5000`.
+The script ends with 20-position tests. The 62/100 came from a separate
+`lerobot-eval` run of 100 positions with `--seed=5000`; the
+[README](../README.md#from-a-recording-to-a-readiness-report) has that command.
+
+The recovery experiment also used `panda-v1`:
+
+```bash
+ROBOT=panda-v1 DEMO=cup.npz bash cloud/run_recovery.sh
+```
+
+Its clean episodes use the hover planner, which rises and moves above the mug
+before following the demo down. That planner never used the old sideways shift,
+so those episodes are the same for `panda` and `panda-v1`. The mistakes before
+each recovery and the oracle scores do use the shift, so they differ.
 
 [servo]: https://core-electronics.com.au/attachments/uploads/sts3215-smart-servo-datasheet-translated.pdf

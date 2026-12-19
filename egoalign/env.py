@@ -66,20 +66,21 @@ class PickMugEnv(gymnasium.Env):
         self.robot = self._scene['robot'] = robot
         self.render_mode = render_mode
         self.metadata = {**self.metadata, 'render_fps': round(self.traj.fps)}
-        self._radius = arms.ARMS[robot].radius if radius is None else radius
+        self._arm = arms.ARMS[robot]
+        self.radius = self._arm.radius if radius is None else radius
         self._size = size
         self._max_episode_steps = (max_steps
                                    or 2 * len(self.traj) + EXTRA_STEPS
                                    + RECOVERY_STEPS * disturb)
         self._disturb, self._nudge_log = disturb, nudge_log
         self._grasp_xy = self.traj.poses[augment.grasp_frame(self.traj), :2]
-        augment.check_demo(self.traj, arms.ARMS[robot])
+        augment.check_demo(self.traj, self._arm)
         start = replay.joint_path(self._build(self._grasp_xy), self.traj[:1])
         if start is None:
             raise ValueError('demo start pose is unreachable')
         self._start = start[0]
         self._renderer = None
-        size_q = (arms.ARMS[robot].dof + 1,)
+        size_q = (self._arm.dof + 1,)
         self.observation_space = gymnasium.spaces.Dict({
             'pixels': gymnasium.spaces.Dict({
                 'camera1': gymnasium.spaces.Box(0, 255, (size, size, 3),
@@ -103,7 +104,7 @@ class PickMugEnv(gymnasium.Env):
         self._seed = seed
         offset = (options or {}).get('offset')
         if offset is None:
-            offset = self.np_random.uniform(-self._radius, self._radius, 2)
+            offset = self.np_random.uniform(-self.radius, self.radius, 2)
         self.close()
         self._model = self._build(self._grasp_xy + offset)
         self._substeps = replay.control_substeps(self._model, self.traj.fps)
@@ -111,7 +112,8 @@ class PickMugEnv(gymnasium.Env):
         self._renderer = mujoco.Renderer(self._model, self._size, self._size)
         self._steps = 0
         self.nudge = (nudge.Nudge(self.np_random, self.traj, offset,
-                                  self._radius) if self._disturb else None)
+                                  self.radius, self._arm)
+                      if self._disturb else None)
         return self._observe(), {'is_success': False,
                                  'offset': np.asarray(offset)}
 

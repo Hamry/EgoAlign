@@ -67,7 +67,7 @@ def _augment(args):
     tally = collections.Counter()
     episodes = mix.episodes(traj, args.episodes, scene, args.radius, args.seed,
                             args.size, args.planner, args.recoveries,
-                            args.varied)
+                            args.varied, tally)
     count = 0
     for count, (kind, mug_xy, rollout) in enumerate(episodes, 1):
         out = export.save_rollout(args.out / f'{stem}_{count:03d}.npz',
@@ -118,12 +118,17 @@ def _baseline(args):
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(
-            {'seed': args.seed, 'radius': args.radius, 'disturb': args.disturb,
-             'scores': scores}))
+            {'seed': args.seed, 'robot': args.robot, 'radius': pick.radius,
+             'disturb': args.disturb, 'scores': scores}))
+    if sum(scores['oracle']) < args.min_oracle * len(scores['oracle']):
+        raise SystemExit(f'oracle is below {args.min_oracle:.0%}: this demo '
+                         'and arm are not ready to train on')
 
 
 def _report(args):
     normal, disturbed = args.normal, args.disturbed
+    radius = (arms.ARMS[args.robot].radius if args.radius is None
+              else args.radius)
     try:
         if args.arm:
             normal, disturbed = (
@@ -132,7 +137,8 @@ def _report(args):
             if not normal:
                 raise ValueError(f'no {args.arm} results in these folders')
         page = report.build(normal, disturbed, args.baselines,
-                            args.seed, args.radius, args.title, args.target)
+                            args.seed, radius, args.title, args.target,
+                            args.robot)
     except (ValueError, KeyError) as e:
         raise SystemExit(f'cannot read results: {e!r}') from e
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -223,19 +229,11 @@ def main(argv=None):
                       help='also write the scores, for `report`')
     base.set_defaults(func=_baseline)
 
-    for command in (aug, base):
-        command.add_argument('--radius', type=float,
-                             help="max mug offset from the demo [m]; default "
-                             "is the arm's")
-        command.add_argument('--robot', choices=arms.ARMS, default='panda',
-                             help='arm to simulate; mounts, limits and what '
-                             'is not checked are in docs/robots.md')
-
     rep = sub.add_parser('report', help='write an HTML readiness report')
     rep.add_argument('normal', type=pathlib.Path, nargs='+',
                      help='lerobot-eval eval_info.json, one per training seed; '
                      'with --arm, result folders of cloud/run_recovery.sh')
-    rep.add_argument('--arm', choices=compare.ARMS,
+    rep.add_argument('--arm', choices=compare.SETS,
                      help='find this training set\'s results in the folders')
     rep.add_argument('--disturbed', type=pathlib.Path, nargs='+', default=[],
                      help='the same for the disturbed test')
@@ -243,19 +241,25 @@ def main(argv=None):
                      help='files from `baseline --json`')
     rep.add_argument('--seed', type=int, required=True,
                      help='first episode seed given to lerobot-eval')
-    rep.add_argument('--radius', type=float, default=0.08,
-                     help='max mug offset used in the test [m]')
     rep.add_argument('--target', type=float, default=0.95,
                      help='success rate needed per task, 0-1')
     rep.add_argument('--title', default='Policy readiness report')
     rep.add_argument('--out', type=pathlib.Path, default='report.html')
     rep.set_defaults(func=_report)
 
+    for command in (aug, base, rep):
+        command.add_argument('--radius', type=float,
+                             help="max mug offset from the demo [m]; default "
+                             "is the arm's")
+        command.add_argument('--robot', choices=arms.ARMS, default='panda',
+                             help='arm to simulate; mounts, limits and what '
+                             'is not checked are in docs/robots.md')
+
     comp = sub.add_parser(
         'compare', help='compare two training sets, paired by position')
     comp.add_argument('folders', type=pathlib.Path, nargs='+',
                       help='WORK folders of cloud/run_recovery.sh')
-    comp.add_argument('--arms', nargs=2, choices=compare.ARMS,
+    comp.add_argument('--arms', nargs=2, choices=compare.SETS,
                       default=('clean', 'recovery'), metavar=('BASE', 'OTHER'),
                       help='training sets to compare, as OTHER minus BASE')
     comp.set_defaults(func=_compare)

@@ -30,14 +30,14 @@ class Nudge:
         fired: True once the disturbance has begun.
     """
 
-    def __init__(self, rng, traj, offset, radius):
-        """Draws the kind, trigger height and size of the disturbance."""
+    def __init__(self, rng, traj, offset, radius, arm):
+        """Draws the kind, trigger height and size for an `arms.ArmSpec`."""
         self.kind = str(rng.choice(KINDS))
-        start = traj.poses[0, 2]
+        start = arm.clip(traj.poses[:1])[0, 2]
         self.height = rng.uniform(min(egodex.CLEARANCE, start), start)
         self._mug = (traj.poses[augment.grasp_frame(traj), :2]
                      + recover.slide_offset(rng, offset, radius))
-        self._push = rng.uniform(-recover.PUSH_RAD, recover.PUSH_RAD, 7)
+        self._push = rng.uniform(-recover.PUSH_RAD, recover.PUSH_RAD, arm.dof)
         self._left = {'slide': 1, 'push': recover.PUSH_STEPS,
                       'drop': DROP_STEPS}[self.kind]
         self.fired = False
@@ -62,7 +62,7 @@ class Nudge:
         if self.kind == 'slide':
             recover.move_mug(model, data, self._mug)
         elif self.kind == 'push':
-            action[:7] += self._push
+            action[:-1] += self._push
         else:
-            action[7] = 0.0
+            action[-1] = 0.0
         return action

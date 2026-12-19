@@ -1,5 +1,6 @@
 """Recovery episodes and the disturbed test."""
 
+import collections
 import json
 import pathlib
 import sys
@@ -8,6 +9,7 @@ import mujoco
 import numpy as np
 import pytest
 
+from egoalign import arms
 from egoalign import baseline
 from egoalign import egodex
 from egoalign import env
@@ -39,6 +41,26 @@ def test_recoveries_start_after_the_mistake_and_succeed():
         assert rollout.actions[0, 7] == 0
         if kind == 'miss':
             assert rollout.states[0, 7] < 0.03
+
+
+@pytest.mark.parametrize('name', ['ur5e', 'xarm7', 'so101'])
+def test_every_arm_recovers(name):
+    traj = make_synthetic_demo.scripted_pick((0.5, 0.0))
+    tally = collections.Counter()
+    made = list(mix.episodes(traj, 4, {**SCENE, 'robot': name}, 0.03, 0, 64,
+                             recoveries=0.5, varied=0.25, tally=tally))
+    assert [kind for kind, *_ in made] == ['clean', 'slide', 'push', 'varied']
+    size = arms.ARMS[name].dof + 1
+    assert all(r.success and r.actions.shape[1] == r.states.shape[1] == size
+               for *_, r in made)
+    assert sum(n for (_, kept), n in tally.items() if kept) == 4
+
+
+def test_nudge_height_is_within_a_low_arms_reach():
+    traj = make_synthetic_demo.scripted_pick((0.5, 0.0))
+    arm = arms.ARMS['so101']
+    assert traj.poses[0, 2] > arm.ceiling
+    assert _nudge('push', traj, arm).height <= arm.ceiling
 
 
 def test_varied_episodes_are_ordinary_picks_from_spread_out_starts():
@@ -92,9 +114,9 @@ def test_nudges_are_seeded_and_keep_placements(tmp_path):
                                         react=False)[0]
 
 
-def _nudge(kind, traj):
+def _nudge(kind, traj, arm=arms.ARMS['panda']):
     return next(n for n in (nudge.Nudge(np.random.default_rng(s), traj,
-                                          np.zeros(2), 0.08)
+                                          np.zeros(2), 0.08, arm)
                             for s in range(50)) if n.kind == kind)
 
 

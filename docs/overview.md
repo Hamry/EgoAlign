@@ -19,19 +19,22 @@ not a robot, so it can't be used as robot training data directly.
 1. **Reads the hand motion** from your own video, or from a clip in
    [EgoDex](https://github.com/apple/ml-egodex), a public dataset that already
    includes 3D hand tracking.
-2. **Converts it to robot motion** for a Franka Panda arm, and rejects motion
-   the arm can't follow.
+2. **Converts it to robot motion** for a Franka Panda, UR5e, xArm7 or SO-101
+   ([details](robots.md)), and rejects motion the arm can't follow.
 3. **Makes variations.** It moves the object around in simulation, adjusts the
-   motion to match, and keeps only the attempts that succeed.
+   motion to match, and keeps only the attempts that succeed. It can also add
+   episodes that recover from a mistake, such as a missed grasp.
 4. **Writes a dataset** in [LeRobot](https://github.com/huggingface/lerobot)
    format: camera images of the simulated robot, the instruction, and the
    robot's movements.
 5. **Scores the result.** A model fine-tuned on that dataset is tested on
-   object positions drawn separately from the training ones.
+   object positions drawn separately from the training ones, with and without
+   disturbances, and a readiness report sums up the scores.
 
 The model never sees the original video. The video supplies the motion, and
 the simulator supplies the pictures.
 
+<!-- TODO: update the results when the control experiment is done. -->
 ## First result
 
 We turned one EgoDex clip of someone picking up a tea cup into 50 simulated
@@ -58,12 +61,15 @@ direction from the original one:
 | Within 4 cm of the original | 46 of 48 |
 | More than 4 cm further from the robot | 0 of 26 |
 
-The likely cause is our converted motion. Even when told the exact position, it
-lifted only 4 of the 26 far cups. Because we keep only successful attempts, just
-2 of the 50 training episodes had the cup that far away.
+The likely cause is the motion we used then. Even when told the exact position,
+it lifted only 4 of the 26 far cups. Because we keep only successful attempts,
+just 2 of the 50 training episodes had the cup that far away.
 
-The [README](../README.md#same-pov-vla-fine-tune-human-video--sim-robot--smolvla)
-has the commands to repeat the 100-position test.
+We have since fixed that motion: told the exact position, it now lifts all 100.
+We haven't retrained the model with it.
+
+The [README](../README.md#from-a-recording-to-a-readiness-report) has the
+commands to repeat the 100-position test with the original motion.
 
 Training ran for 20,000 steps, about an hour on a rented RTX 4090. The whole
 session cost about $1.25.
@@ -72,12 +78,15 @@ session cost about $1.25.
 
 - **Real robots.** Everything so far is in simulation, and the "cup" is a plain
   box.
+- **Other arms.** The converted motion works on all four arms in simulation, but
+  we have only trained a model on the Panda.
 - **Your own videos.** EgoDex supplied the hand tracking for this result. Our
   own tracker hasn't been tested on real footage.
 - **Reliability.** 62 out of 100 shows the model is learning. It isn't good
   enough for real work.
 - **Whether human video is worth it.** A short hand-written script might train
-  the model just as well on a task this simple. That's an open question.
+  the model just as well on a task this simple. On [pouring](pouring.md), a
+  tuned script did as well as human motion or better on the usual cup.
 
 ## Who it's for
 
@@ -95,27 +104,25 @@ To convert an EgoDex pick-up clip and see how it scores without any training:
 
 ```bash
 egoalign egodex 112.hdf5 --instruction "pick up the tea cup" --out cup.npz
-egoalign baseline cup.npz
+egoalign baseline cup.npz --robot so101
 ```
 
 On a machine with Python 3.12 and a 24 GB NVIDIA GPU, one command builds the
-dataset, fine-tunes SmolVLA and scores it:
+dataset, fine-tunes SmolVLA, tests it and writes the readiness report:
 
 ```bash
-DEMO=cup.npz bash cloud/run_all.sh
+DEMO=cup.npz ROBOT=so101 bash cloud/run_all.sh
 ```
 
-Today this supports one arm (Franka Panda) and one task (picking up a cup or
-mug). The simulated task is also a standard
-[Gymnasium](https://gymnasium.farama.org) environment, so you can test other
-models on it.
+Today this supports four arms and one task (picking up a cup or mug). The
+simulated task is also a standard [Gymnasium](https://gymnasium.farama.org)
+environment, so you can test other models on it.
 
 ## What's next
 
-1. Compare human video with a hand-written script on pouring, where *how* a
-   person moves should matter more. We are designing this comparison now.
+1. Find out whether recovery data helps, how much and why.
 2. Test hand tracking on ordinary video.
-3. Make the converted motion work when the cup is further from the robot.
+3. Train on an arm other than the Panda.
 
 The goal is a tool that turns a few videos of a new task into a dataset you can
 fine-tune on. Much further out, the same approach might help produce the larger

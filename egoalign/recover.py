@@ -4,9 +4,12 @@ Recovery episodes start just after something went wrong. The mistake itself is
 never recorded, so a policy cannot learn to imitate it.
 """
 
+import collections
+
 import mujoco
 import numpy as np
 
+from egoalign import arms
 from egoalign import augment
 from egoalign import egodex
 from egoalign import replay
@@ -49,7 +52,7 @@ def move_mug(model, data, xy):
 
 
 def plan(model, traj, data):
-    """Corrective (T, 8) actions from the current state to a lifted mug.
+    """Corrective (T, dof + 1) actions from the current state to a lifted mug.
 
     Opens the gripper if needed, rises clear of the mug, moves over its current
     position, then follows the demo's own descent, grasp and lift.
@@ -57,13 +60,12 @@ def plan(model, traj, data):
     Returns:
         The actions, or None if part of the motion is unreachable.
     """
-    panda = robot.Panda(model)
+    panda, arm = robot.Panda(model), arms.of(model)
     fps, grasp, hover = traj.fps, augment.grasp_frame(traj), hover_frame(traj)
-    q = data.qpos[:7].copy()
+    q = data.qpos[:arm.dof].copy()
     panda.forward(q)
     pos, rot = panda.tcp_pose()
-    closed = data.ctrl[7] == replay.GRIP_CLOSED
-    path = [q] * (OPEN_FRAMES if closed else 1)
+    path = [q] * (OPEN_FRAMES if arm.is_closed(data) else 1)
 
     rise = max(0.0, egodex.CLEARANCE - pos[2])
     for height in np.linspace(0, rise, int(np.ceil(rise / RISE_SPEED * fps))):
@@ -73,7 +75,7 @@ def plan(model, traj, data):
             return None
         path.append(q)
 
-    poses = traj.poses[hover:].copy()
+    poses = arm.clip(traj.poses[hover:])
     poses[:, :2] += data.body('mug').xpos[:2] - traj.poses[grasp, :2]
     final = []
     for pose in poses:
@@ -107,7 +109,8 @@ def _go_wrong(kind, model, data, traj, offset, radius, substeps, rng):
         angle = rng.uniform(0, 2 * np.pi)
         aim = offset + rng.uniform(*MISS) * np.array([np.cos(angle),
                                                       np.sin(angle)])
-    shifted = augment.retarget(traj, aim)
+    arm = arms.of(model)
+    shifted = augment.retarget(traj, aim, arm.clear_height)
     joints = replay.joint_path(model, shifted)
     if joints is None:
         return False
@@ -120,7 +123,8 @@ def _go_wrong(kind, model, data, traj, offset, radius, substeps, rng):
     actions = np.column_stack([joints, grip])[:stop]
     _run(model, data, actions, substeps)
     if kind == 'push':
-        pushed = actions[-1] + np.r_[rng.uniform(-PUSH_RAD, PUSH_RAD, 7), 0]
+        shove = rng.uniform(-PUSH_RAD, PUSH_RAD, arm.dof)
+        pushed = actions[-1] + np.r_[shove, 0]
         _run(model, data, np.repeat(pushed[None], PUSH_STEPS, 0), substeps)
     elif kind == 'slide':
         src = traj.poses[augment.grasp_frame(traj), :2]
@@ -130,6 +134,7 @@ def _go_wrong(kind, model, data, traj, offset, radius, substeps, rng):
 
 def record(model, data, actions, substeps, size):
     """Renders and plays `actions` from the current state as a Rollout."""
+    arm, touched = robot.Panda(model), False
     images, states = [], []
     with mujoco.Renderer(model, size, size) as renderer:
         for action in actions:
@@ -137,16 +142,21 @@ def record(model, data, actions, substeps, size):
             images.append(image)
             states.append(state)
             _run(model, data, [action], substeps)
+            touched = touched or 'self' in arm.collisions(data)
+    lifted = bool(sim.mug_height(data) >= replay.LIFT_SUCCESS)
     return replay.Rollout(np.array(images), np.array(states), actions,
-                          bool(sim.mug_height(data) >= replay.LIFT_SUCCESS))
+                          lifted and not touched)
 
 
-def generate(traj, n, scene_kwargs=None, radius=0.08, seed=0, size=256,
-             kinds=TRAIN_KINDS):
+def generate(traj, n, scene_kwargs=None, radius=None, seed=0, size=256,
+             kinds=TRAIN_KINDS, tally=None):
     """Yields up to `n` successful (kind, mug xy, Rollout) recoveries.
 
-    Keeps `kinds` balanced and gives up after 4 * n attempts.
+    Keeps `kinds` balanced and gives up after 4 * n attempts. `radius`, `tally`
+    and the errors raised are as for `augment.generate`.
     """
+    _, radius = augment.prepare(traj, scene_kwargs, radius)
+    tally = collections.Counter() if tally is None else tally
     # Clean and recovery episodes of one dataset draw different positions.
     rng = np.random.default_rng([seed, 1 + (CLEAN in kinds)])
     src = traj.poses[augment.grasp_frame(traj), :2]
@@ -167,12 +177,16 @@ def generate(traj, n, scene_kwargs=None, radius=0.08, seed=0, size=256,
         data = replay.reset(model, start[0])
         if not _go_wrong(kind, model, data, traj, offset, radius, substeps,
                          rng):
-            continue
-        actions = plan(model, traj, data)
-        if actions is None:
+            tally[augment.region(offset[0], radius), False] += 1
             continue
         mug_xy = data.body('mug').xpos[:2].copy()
+        where = augment.region(mug_xy[0] - src[0], radius)
+        actions = plan(model, traj, data)
+        if actions is None:
+            tally[where, False] += 1
+            continue
         rollout = record(model, data, actions, substeps, size)
+        tally[where, rollout.success] += 1
         if rollout.success:
             made[kind] += 1
             yield kind, mug_xy, rollout

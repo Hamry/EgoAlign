@@ -4,7 +4,8 @@
 #   VIDEO=pick.mp4 MARKER_X=0.35 MARKER_Y=0.25 bash cloud/run_all.sh
 #   DEMO=cup.npz bash cloud/run_all.sh             # from `egoalign egodex`
 #   SYNTHETIC=1 STEPS=2000 bash cloud/run_all.sh   # smoke test, no video
-# ROBOT=ur5e targets another arm; see docs/robots.md.
+# ROBOT=ur5e targets another arm; see docs/robots.md. Ends with a readiness
+# report in WORK/report.html.
 set -euo pipefail
 
 TASK="${TASK:-pick up the mug}"
@@ -12,6 +13,13 @@ EPISODES="${EPISODES:-50}"
 STEPS="${STEPS:-20000}"
 WORK="${WORK:-work}"
 ROBOT="${ROBOT:-panda}"
+# Share of episodes that recover from a mistake. As in the recovery experiment,
+# the others then use the hover planner; 0 restores the plain one.
+RECOVERIES="${RECOVERIES:-0.5}"
+PLANNER=hover
+[[ ! "$RECOVERIES" =~ ^[0.]+$ ]] || PLANNER=ramp
+TEST="${TEST:-20}"  # Positions per test; 100 or more for a useful report.
+TEST_SEED="${TEST_SEED:-1000}"
 export MUJOCO_GL="${MUJOCO_GL:-egl}"
 
 pip install -q -e . "lerobot[smolvla,dataset]==0.6.1"
@@ -25,7 +33,8 @@ RADIUS="${RADIUS:-$(python -c "
 from egoalign import arms
 print(arms.ARMS['$ROBOT'].radius)")}"
 # Stale outputs would leak into the dataset or block lerobot-train.
-rm -rf "$WORK/rollouts" "$WORK/dataset" "$WORK/train" "$WORK/eval"
+rm -rf "$WORK/rollouts" "$WORK/dataset" "$WORK/train" "$WORK"/eval{,_disturbed} \
+  "$WORK/report.html"
 
 if [[ -n "${DEMO:-}" ]]; then
   [[ -f "$DEMO" ]] || { echo "no such demo: $DEMO" >&2; exit 1; }
@@ -52,6 +61,7 @@ fi
 # area keeps less than MIN_REGION of its attempts.
 egoalign augment "$DEMO" --episodes "$EPISODES" --robot "$ROBOT" \
   --radius "$RADIUS" --min-region "${MIN_REGION:-0.5}" \
+  --recoveries "$RECOVERIES" --planner "$PLANNER" \
   --out "$WORK/rollouts"
 python cloud/to_lerobot.py "$WORK/rollouts" --root "$WORK/dataset"
 
@@ -61,11 +71,16 @@ from lerobot.configs.parser import load_plugin
 load_plugin('egoalign.lerobot_plugin')
 from lerobot.envs.factory import make_env, make_env_config
 make_env(make_env_config('egoalign', demo='$DEMO',
-                         robot='$ROBOT', radius=$RADIUS))['egoalign'][0].reset()"
+                         robot='$ROBOT', radius=$RADIUS,
+                         disturb=True))['egoalign'][0].reset()"
 # Reference scores on the same mug placements as lerobot-eval below; stops
 # here if even the oracle fails more often than MIN_ORACLE allows.
-egoalign baseline "$DEMO" --episodes 20 --seed 1000 --robot "$ROBOT" \
-  --radius "$RADIUS" --min-oracle "${MIN_ORACLE:-0.7}"
+score() {  # score NAME OPTION...
+  egoalign baseline "$DEMO" --episodes "$TEST" --seed "$TEST_SEED" \
+    --robot "$ROBOT" --radius "$RADIUS" --json "$WORK/base_$1.json" "${@:2}"
+}
+score normal --min-oracle "${MIN_ORACLE:-0.7}"
+score disturbed --disturb
 
 lerobot-train \
   --policy.path=lerobot/smolvla_base \
@@ -79,15 +94,28 @@ lerobot-train \
   --policy.push_to_hub=false \
   --wandb.enable=false
 
-lerobot-eval \
-  --policy.path="$WORK/train/checkpoints/last/pretrained_model" \
-  --policy.device=cuda \
-  --env.discover_packages_path=egoalign.lerobot_plugin \
-  --env.type=egoalign \
-  --env.demo="$DEMO" \
-  --env.robot="$ROBOT" \
-  --env.radius="$RADIUS" \
-  --eval.n_episodes=20 \
-  --eval.batch_size=1 \
-  --seed=1000 \
-  --output_dir="$WORK/eval"
+evaluate() {  # evaluate FOLDER DISTURB: looks at the camera every 10 steps
+  lerobot-eval \
+    --policy.path="$WORK/train/checkpoints/last/pretrained_model" \
+    --policy.device=cuda \
+    --policy.n_action_steps=10 \
+    --env.discover_packages_path=egoalign.lerobot_plugin \
+    --env.type=egoalign \
+    --env.demo="$DEMO" \
+    --env.robot="$ROBOT" \
+    --env.radius="$RADIUS" \
+    --env.disturb="$2" \
+    --env.nudge_log="$1/nudges.jsonl" \
+    --eval.n_episodes="$TEST" \
+    --eval.batch_size=1 \
+    --seed="$TEST_SEED" \
+    --output_dir="$1"
+}
+evaluate "$WORK/eval" false
+evaluate "$WORK/eval_disturbed" true
+
+egoalign report "$WORK/eval/eval_info.json" \
+  --disturbed "$WORK/eval_disturbed/eval_info.json" \
+  --baselines "$WORK/base_normal.json" "$WORK/base_disturbed.json" \
+  --seed "$TEST_SEED" --robot "$ROBOT" --radius "$RADIUS" \
+  --title "SmolVLA on $ROBOT" --out "$WORK/report.html"
