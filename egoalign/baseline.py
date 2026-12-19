@@ -1,0 +1,47 @@
+"""Reference scores a fine-tuned policy must be read against.
+
+`blind` replays the demo unchanged, ignoring the mug; `oracle` is told where
+the mug is and retargets the demo to it.
+"""
+
+import numpy as np
+
+from egoalign import augment
+from egoalign import replay
+from egoalign import sim
+
+HOLD_FRAMES = 15
+
+
+def _actions(traj, offset):
+    """(T, 8) joint actions for the demo shifted by `offset`, or None."""
+    shifted = augment.retarget(traj, offset)
+    joints = replay.joint_path(sim.build(), shifted)
+    if joints is None:
+        return None
+    joints, grip = replay.hold_on_grip_change(joints, shifted.gripper,
+                                              HOLD_FRAMES)
+    actions = np.column_stack([joints, grip]).astype(np.float32)
+    return np.vstack([actions, np.repeat(actions[-1:], HOLD_FRAMES, 0)])
+
+
+def run_episode(env, seed, oracle):
+    """Runs one episode; returns (success, list of frames)."""
+    obs, info = env.reset(seed=seed)
+    frames = [obs['pixels']['camera1']]
+    actions = _actions(env.unwrapped.traj,
+                       info['offset'] if oracle else np.zeros(2))
+    if actions is None:
+        print(f'seed {seed}: placement unreachable, counted as a failure')
+        return False, frames
+    for action in actions:
+        obs, _, done, truncated, info = env.step(action)
+        frames.append(obs['pixels']['camera1'])
+        if done or truncated:
+            break
+    return info['is_success'], frames
+
+
+def score(env, episodes, seed, oracle):
+    """Returns a success flag per episode, seeded `seed`, `seed` + 1, ..."""
+    return [run_episode(env, seed + i, oracle)[0] for i in range(episodes)]

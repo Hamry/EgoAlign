@@ -1,0 +1,239 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>EgoAlign visual</title>
+<canvas id="c" width="1920" height="1080" style="width:100%"></canvas>
+<script src="../../.scratch/sim/sim.js"></script>
+<script>
+// Draws the animation as a pure function of time: draw(seconds) or still().
+const W = 1280, H = 720, DURATION = 13.4;
+const INK = '#14213d', SUN = '#ffc22e', DESK = '#f7ad14', PAPER = '#fffaf0',
+      RED = '#f03a27', BLUE = '#2f5bd0', MUTED = '#8ea3cc', EMPTY = '#263a68',
+      SOFT = '#c9d5ee';
+const ctx = document.getElementById('c').getContext('2d');
+const DIR = '../../.scratch/sim/';
+const two = i => String(i).padStart(2, '0');
+const load = src => new Promise((ok, no) => {
+  const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = DIR + src;
+});
+let hero, tiles;
+const ready = Promise.all([
+  Promise.all([...Array(SIM.frames).keys()].map(i => load(`hero_${two(i)}.jpg`))),
+  Promise.all([...Array(SIM.tiles).keys()].map(i => load(`tile_${two(i)}.jpg`))),
+]).then(r => { [hero, tiles] = r; });
+
+const clamp = x => Math.max(0, Math.min(1, x));
+const ramp = (t, a, b) => { const x = clamp((t - a) / (b - a)); return x * x * (3 - 2 * x); };
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function text(lines, x, y, size, color, {weight = 700, align = 'left', lead = 1.02} = {}) {
+  ctx.font = `${weight} ${size}px Bahnschrift, "DIN Alternate", "Arial Narrow", sans-serif`;
+  ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
+  lines.forEach((l, i) => ctx.fillText(l, x, y + i * size * lead));
+}
+function path(points) {
+  ctx.beginPath();
+  points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+}
+// A limb is a thick round-jointed stroke with an ink outline.
+function limbs(list, fill) {
+  ctx.lineCap = ctx.lineJoin = 'round';
+  for (const [extra, color] of [[12, INK], [0, fill]])
+    for (const [points, width] of list) {
+      path(points); ctx.lineWidth = width + extra; ctx.strokeStyle = color; ctx.stroke();
+    }
+}
+
+// --- The human side ---------------------------------------------------------
+const MUG = {w: 62, h: 84};
+function mug(x, y) {
+  ctx.save(); ctx.translate(x, y); ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.ellipse(-MUG.w - 4, 2, 34, 40, 0, 0, 7);
+  ctx.lineWidth = 32; ctx.strokeStyle = INK; ctx.stroke();
+  ctx.lineWidth = 20; ctx.strokeStyle = RED; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-MUG.w, -MUG.h); ctx.lineTo(-MUG.w + 5, MUG.h - 12);
+  ctx.quadraticCurveTo(-MUG.w + 6, MUG.h, -MUG.w + 22, MUG.h);
+  ctx.lineTo(MUG.w - 22, MUG.h); ctx.quadraticCurveTo(MUG.w - 6, MUG.h, MUG.w - 5, MUG.h - 12);
+  ctx.lineTo(MUG.w, -MUG.h); ctx.closePath();
+  ctx.fillStyle = RED; ctx.fill(); ctx.lineWidth = 6; ctx.strokeStyle = INK; ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(0, -MUG.h, MUG.w, 17, 0, 0, 7);
+  ctx.fillStyle = '#9c1f14'; ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+// Joints relative to the mug centre, [open, closed].
+const FINGERS = [
+  [[[118, -58], [62, -112], [-10, -128], [-70, -116]], [[104, -46], [52, -54], [-30, -52], [-78, -46]]],
+  [[[122, -30], [56, -70], [-22, -78], [-92, -62]], [[108, -16], [54, -20], [-34, -18], [-84, -12]]],
+  [[[124, 0], [60, -28], [-14, -34], [-80, -20]], [[110, 14], [56, 14], [-30, 16], [-80, 20]]],
+  [[[122, 30], [70, 14], [12, 8], [-42, 14]], [[110, 44], [60, 46], [-18, 48], [-68, 50]]],
+];
+const THUMB = [[[214, 46], [150, 78], [92, 96], [40, 88]], [[200, 44], [134, 50], [72, 34], [14, 14]]];
+const WRIST = [262, 92], ELBOW = [640, 330];
+const mix = ([open, closed], g) => open.map((p, i) => p.map((v, k) => lerp(v, closed[i][k], g)));
+
+function humanPose(t) {
+  const reach = ramp(t, 0.1, 0.95), grip = ramp(t, 0.85, 1.2), lift = ramp(t, 1.25, 2.2);
+  return {reach, grip, lift};
+}
+function human(t, {x = 669, ground = 567, overlay = true} = {}) {
+  const {reach, grip, lift} = humanPose(t);
+  const y = ground - 250 * lift;
+  ctx.fillStyle = SUN; ctx.fillRect(-W, 0, 3 * W, H);
+  ctx.fillStyle = DESK; ctx.fillRect(-W, 470, 3 * W, H);
+  ctx.fillStyle = INK; ctx.globalAlpha = 0.9 - 0.45 * lift;
+  ctx.beginPath(); ctx.ellipse(x + 6, ground + MUG.h + 2, 92 - 22 * lift, 15 - 4 * lift, 0, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1;
+  const away = 1 - reach, hx = x + 640 * away, hy = y + 330 * away;
+  const fingers = FINGERS.map(f => mix(f, grip)), thumb = mix(THUMB, grip);
+  ctx.save(); ctx.translate(hx, hy);
+  for (const f of fingers) limbs([[f, 36]], PAPER);
+  ctx.restore();
+  mug(x, y);
+  ctx.save(); ctx.translate(hx, hy);
+  limbs([[[WRIST, ELBOW], 74]], PAPER);
+  const cuff = [lerp(WRIST[0], ELBOW[0], 0.2), lerp(WRIST[1], ELBOW[1], 0.2)];
+  const k = fingers.map(f => f[0]);
+  limbs([[[[k[0][0] + 30, k[0][1] + 14], [k[3][0] + 30, k[3][1]], [226, 76], [200, 8], [k[0][0] + 30, k[0][1] + 14]], 62],
+         [[[200, 40], WRIST], 88], [thumb, 42]], PAPER);
+  ctx.beginPath(); ctx.moveTo(190, 10); ctx.lineTo(222, 70); ctx.lineWidth = 60; ctx.strokeStyle = PAPER; ctx.stroke();
+  path([cuff, ELBOW]); ctx.lineCap = 'butt';
+  ctx.lineWidth = 124; ctx.strokeStyle = INK; ctx.stroke();
+  const inner = [cuff[0] + 5, cuff[1] + 3.2];
+  path([inner, ELBOW]); ctx.lineWidth = 112; ctx.strokeStyle = BLUE; ctx.stroke();
+  path([[cuff[0] + 24, cuff[1] + 15], [cuff[0] + 30, cuff[1] + 19]]); ctx.lineWidth = 112; ctx.strokeStyle = INK; ctx.stroke();
+  if (overlay) tracked(fingers, thumb, ramp(t, 0.45, 0.9));
+  ctx.restore();
+}
+function tracked(fingers, thumb, on) {
+  if (!on) return;
+  ctx.globalAlpha = on; ctx.lineCap = 'round';
+  const chains = [...fingers, thumb].map(f => [WRIST, ...f]);
+  for (const c of chains) { path(c); ctx.lineWidth = 5; ctx.strokeStyle = BLUE; ctx.stroke(); }
+  for (const [x, y] of [WRIST, ...chains.flatMap(c => c.slice(1))]) {
+    ctx.beginPath(); ctx.arc(x, y, 9.5, 0, 7); ctx.fillStyle = BLUE; ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+function viewfinder(t) {
+  ctx.strokeStyle = INK; ctx.lineWidth = 7; ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+  const m = 34, s = 54;
+  for (const [x, y, a, b] of [[m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]]) {
+    path([[x + a * s, y], [x, y], [x, y + b * s]]); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.arc(1082, 78, 13, 0, 7); ctx.fillStyle = RED; ctx.fill();
+  text([`0:0${Math.floor(t) + 1}`], 1106, 91, 38, INK);
+}
+
+// --- The robot side ---------------------------------------------------------
+const heroFrame = t => hero[Math.round(clamp(t) * (SIM.frames - 1))];
+function tag(x, y) {
+  ctx.fillStyle = PAPER; ctx.beginPath(); ctx.roundRect(x, y, 276, 98, 8); ctx.fill();
+  text(['Scripted demo', 'in simulation'], x + 18, y + 41, 36, INK, {lead: 1.1});
+}
+const GRID = {cols: 10, rows: 5, x: 40, y: 166, w: 120, h: 104, gap: 0};
+const cell = i => [GRID.x + (i % 10) * GRID.w + 3, GRID.y + Math.floor(i / 10) * GRID.h + 3, GRID.w - 6, GRID.h - 6];
+const HOME = 24;
+function tile(i, progress, [x, y, w, h]) {
+  const [tw, th] = SIM.tile, n = tiles[i].width / tw;
+  const f = Math.round(clamp(progress) * (n - 1)), sh = tw * h / w;
+  ctx.drawImage(tiles[i], f * tw + 1, (th - sh) * 0.42, tw - 2, sh, x, y, w, h);
+}
+function runs(t) {
+  ctx.fillStyle = INK; ctx.fillRect(0, 0, W, H);
+  const zoom = ramp(t, 0, 0.75);
+  for (let i = 0; i < SIM.tiles; i++) {
+    if (i === HOME && zoom < 1) continue;
+    const far = Math.hypot(i % 10 - HOME % 10, Math.floor(i / 10) - 2) / 6;
+    ctx.globalAlpha = ramp(t, 0.35 + far * 0.35, 0.6 + far * 0.35);
+    tile(i, (t - 0.45 - far * 0.3) / 1.75, cell(i));
+  }
+  ctx.globalAlpha = ramp(t, 0.35, 0.7);
+  text(['One clip becomes 50 simulated runs'], 44, 88, 68, PAPER);
+  text(['Illustration: scripted demo in simulation'], 45, 138, 36, SOFT);
+  ctx.globalAlpha = 1;
+  if (zoom < 1) {
+    const [x, y, w, h] = cell(HOME), r = [lerp(0, x, zoom), lerp(0, y, zoom), lerp(W, w, zoom), lerp(H, h, zoom)];
+    const im = hero[SIM.frames - 1], a = r[2] / r[3], sw = Math.min(1920, 1080 * a);
+    const sx = lerp((1920 - sw) / 2, 1010 - sw / 2, zoom);
+    ctx.drawImage(im, Math.min(sx, 1920 - sw), 0, sw, 1080, ...r);
+    ctx.globalAlpha = ramp(t, 0.5, 0.75); tile(HOME, 0, r); ctx.globalAlpha = 1;
+  }
+}
+
+// --- The result -------------------------------------------------------------
+const RESULTS = [
+  {n: 6, color: MUTED, label: ['Replays the', 'motion blindly']},
+  {n: 62, color: SUN, label: ['Fine-tuned model,', 'using its camera']},
+  {n: 75, color: MUTED, label: ['Told exactly', 'where the cup is']},
+];
+function waffle({n, color, label}, x, y, size, grow) {
+  const step = size / 10;
+  for (let i = 0; i < 100; i++) {
+    const cx = x + (i % 10) * step, cy = y + (9 - Math.floor(i / 10)) * step;
+    ctx.fillStyle = i < Math.round(n * grow) ? color : EMPTY;
+    ctx.beginPath(); ctx.roundRect(cx, cy, step - 4, step - 4, 4); ctx.fill();
+  }
+  text([String(Math.round(n * grow))], x + size + 20, y + size - 6, 94, PAPER);
+  text(label, x, y + size + 52, 34, color === SUN ? PAPER : SOFT, {lead: 1.15});
+}
+function results(t) {
+  ctx.fillStyle = INK; ctx.fillRect(0, 0, W, H);
+  text(['Cups lifted in simulation, out of 100'], 56, 112, 64, PAPER);
+  RESULTS.forEach((r, i) => waffle(r, 56 + i * 394, 176, 250, ramp(t, 0.1 + 0.2 * i, 0.9 + 0.25 * i)));
+  text(['100 new positions. SmolVLA, 50 runs from one EgoDex clip.',
+        'Hand is drawn. Robot footage is a scripted demo.'], 56, 610, 36, SOFT,
+       {weight: 400, lead: 1.35});
+  text(['EgoAlign'], W - 56, 659, 46, SUN, {align: 'right'});
+}
+
+// --- Timeline ---------------------------------------------------------------
+function humanScene(t) {
+  human(t, {x: 780}); viewfinder(t);
+  text(['Film someone', 'doing a task'], 78, 152, 88, INK);
+}
+function robotScene(t) {
+  ctx.drawImage(heroFrame((t - 0.25) / 1.75), 0, 0, W, H);
+  text(['A robot', 'copies', 'the motion'], 846, 146, 82, PAPER);
+  tag(848, 346);
+}
+function wipe(p, under, over) {  // `over` enters from the right behind a slanted edge.
+  under();
+  if (p <= 0) return;
+  const x = lerp(W + 120, -120, p);
+  ctx.save(); path([[x + 90, 0], [W + 300, 0], [W + 300, H], [x - 90, H]]); ctx.closePath(); ctx.clip();
+  over(); ctx.restore();
+  path([[x + 90, 0], [x - 90, H]]); ctx.lineWidth = 12; ctx.strokeStyle = PAPER; ctx.lineCap = 'butt'; ctx.stroke();
+}
+function draw(t) {
+  ctx.setTransform(1.5, 0, 0, 1.5, 0, 0); ctx.globalAlpha = 1;
+  if (t < 3.1) wipe(ramp(t, 2.4, 3.1), () => humanScene(t), () => robotScene(0));
+  else if (t < 5.3) robotScene(t - 3.1);
+  else if (t < 8.0) runs(t - 5.3);
+  else if (t < 8.3) { runs(2.7); ctx.globalAlpha = ramp(t, 8, 8.3); results(0); ctx.globalAlpha = 1; }
+  else wipe(ramp(t, 12.8, DURATION), () => results(t - 8.3), () => humanScene(0));
+}
+function still() {
+  ctx.setTransform(1.5, 0, 0, 1.5, 0, 0); ctx.globalAlpha = 1;
+  const strip = 520, edge = [[672, 0], [552, strip]];
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, strip); ctx.clip();
+  ctx.save(); ctx.translate(0, -56); human(1.62, {x: 250, ground: 490}); ctx.restore();
+  path([edge[0], [W, 0], [W, strip], edge[1]]); ctx.closePath(); ctx.clip();
+  ctx.drawImage(hero[Math.round(SIM.frames * 0.92)], 118, 0, W, H);
+  ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, strip); ctx.clip();
+  path(edge); ctx.lineWidth = 12; ctx.strokeStyle = PAPER; ctx.lineCap = 'square'; ctx.stroke(); ctx.restore();
+  text(['Human', 'video in.'], 48, 110, 80, INK);
+  text(['Robot', 'data out.'], 932, 110, 80, PAPER);
+  ctx.fillStyle = INK; ctx.fillRect(0, strip, W, H - strip);
+  [['1', 'video clip'], ['50', 'simulated runs'], ['62 of 100', 'simulated cups lifted by the AI model']].forEach(([n, l], i) => {
+    const x = [48, 270, 570][i];
+    text([n], x, 602, 88, i === 2 ? SUN : PAPER); text([l], x, 642, 32, SOFT);
+  });
+  for (const x of [196, 496]) {
+    path([[x - 22, 554], [x, 572], [x - 22, 590]]);
+    ctx.lineWidth = 9; ctx.strokeStyle = MUTED; ctx.lineCap = ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; ctx.stroke();
+  }
+  text(['EgoAlign'], W - 44, 590, 46, PAPER, {align: 'right'});
+  text(['Hand is drawn. Robot footage is a scripted demo in simulation.'], 48, 697, 34, PAPER, {weight: 400});
+}
+</script>

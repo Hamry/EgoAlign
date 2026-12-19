@@ -9,7 +9,9 @@ import pathlib
 
 import numpy as np
 
+from egoalign import export
 from egoalign import sim
+from egoalign import taskspace
 
 DOWN = (np.pi, 0.0, 0.0)
 
@@ -20,7 +22,7 @@ def _segment(a, b, frames):
 
 
 def scripted_pick(mug_xy, fps=30):
-    """(T, 7) xyz-rpy-gripper actions: reach, descend, close, lift."""
+    """Scripted `Trajectory`: reach, descend, close, lift."""
     grasp = (*mug_xy, 0.07, *DOWN)
     above = (*mug_xy, 0.2, *DOWN)
     reach = np.vstack([_segment((0.4, 0.0, 0.35, *DOWN), above, fps),
@@ -28,7 +30,8 @@ def scripted_pick(mug_xy, fps=30):
     lift = np.vstack([_segment(grasp, (*mug_xy, 0.3, *DOWN), fps),
                       [(*mug_xy, 0.3, *DOWN)]])
     grip = np.r_[np.zeros(len(reach)), np.ones(len(lift))]
-    return np.c_[np.vstack([reach, lift]), grip].astype(np.float32)
+    return taskspace.Trajectory(np.vstack([reach, lift]), grip > 0,
+                                float(fps))
 
 
 def main():
@@ -41,12 +44,10 @@ def main():
                         default=(1.0, 0.0, 0.6))
     args = parser.parse_args()
     target = (*args.mug_xy, sim.MUG_HALF_HEIGHT)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(
-        args.out, actions=scripted_pick(args.mug_xy), fps=np.array(30.0),
-        fov_deg=np.array(65.0), instruction=np.array(args.instruction),
-        camera_rot=sim.look_at(args.cam_pos, target),
-        camera_pos=np.array(args.cam_pos))
+    scene = {'hfov_deg': 65.0, 'cam_pos': args.cam_pos,
+             'cam_rot': sim.look_at(args.cam_pos, target)}
+    export.save_demo(args.out, scripted_pick(args.mug_xy), scene,
+                     args.instruction)
     print(f'wrote {args.out}')
 
 
