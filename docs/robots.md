@@ -45,7 +45,8 @@ as robots, so don't read them as a ranking.
 
 With `--disturb`, each episode has one problem: the mug slides, the arm is
 pushed, or the grip opens early in the lift. The oracle makes one new plan
-afterwards. On the EgoDex cup (100 positions, seed 20000) it recovered from:
+afterwards. On the EgoDex cup (100 positions, seed 20000, all four arms scored
+on one Windows laptop) it still lifted the mug after:
 
 | | Slide | Push | Grip opened | All |
 |---|---|---|---|---|
@@ -55,7 +56,33 @@ afterwards. On the EgoDex cup (100 positions, seed 20000) it recovered from:
 | `so101`, smaller area | 32/32 | 36/39 | 6/29 | 74 |
 
 When the SO-101's grip opens, the mug often tips or shifts, and the second grasp
-misses. Read its disturbed scores against this 74, not against 100.
+misses. Read its disturbed scores against this reference, not against 100. A few
+positions are close calls that depend on the machine: the GPU machine below
+scored 76.
+
+## A model trained for the SO-101
+
+We ran `cloud/run_all.sh` once on an RTX 4090 with its default training
+settings: 50 episodes from the EgoDex cup, half of them recoveries. We only made
+the test larger (`TEST=100 TEST_SEED=20000`). Successes out of 100 positions
+within 6 cm, all scored on that machine:
+
+| | Normal test | Disturbed test |
+|---|---|---|
+| **Fine-tuned SmolVLA** | **93** | **46** |
+| Blind | 5 | 4 |
+| Oracle, without a new plan after the disturbance | - | 21 |
+| Oracle | 100 | 76 |
+| Hover planner, told where the mug is | 100 | 77 |
+
+With disturbances, the model succeeded after 15 of 32 slides, 21 of 39 pushes
+and 10 of 29 opened grips. From demo to report it took 86 minutes, about $1.30
+at $0.89 an hour, with the software and base model already downloaded.
+
+This is one training run, in simulation, over a smaller area than the other
+arms. It can't be compared with the [Panda results](recovery.md), and it doesn't
+show how much another run would vary. No model has been trained for the UR5e or
+xArm7.
 
 ## When EgoAlign stops or drops an episode
 
@@ -100,15 +127,11 @@ The script ends with 20-position tests. The 62/100 came from a separate
 `lerobot-eval` run of 100 positions with `--seed=5000`; the
 [README](../README.md#from-a-recording-to-a-readiness-report) has that command.
 
-The recovery experiment also used `panda-v1`:
-
-```bash
-ROBOT=panda-v1 DEMO=cup.npz bash cloud/run_recovery.sh
-```
-
-Its clean episodes use the hover planner, which rises and moves above the mug
-before following the demo down. That planner never used the old sideways shift,
-so those episodes are the same for `panda` and `panda-v1`. The mistakes before
-each recovery and the oracle scores do use the shift, so they differ.
+The [starting-pose experiment](recovery.md#try-it) also used `panda-v1`. Its
+clean episodes use the hover planner, which rises and moves above the mug before
+following the demo down. That planner never used the old sideways shift, so
+those episodes are the same for `panda` and `panda-v1`. The mistakes before each
+recovery, the varied starting poses and the oracle scores do use the shift, so
+they differ.
 
 [servo]: https://core-electronics.com.au/attachments/uploads/sts3215-smart-servo-datasheet-translated.pdf

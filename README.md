@@ -8,20 +8,47 @@ for a robot arm. It reads the hand motion, converts it for
 many positions, and saves the attempts that work as a
 [LeRobot](https://github.com/huggingface/lerobot) dataset. You can use that to
 fine-tune a vision-language-action (VLA) model, which turns camera images and an
-instruction into robot movements. It can also add episodes that recover from
-mistakes, and report how ready the trained model is.
+instruction into robot movements. It can also start episodes from varied arm
+poses or just after a mistake, and report how ready the trained model is.
 
-<!-- TODO: update the headline results when the control experiment is done. -->
-**First result:** one human clip became 50 simulated episodes. After
-fine-tuning on them, SmolVLA lifted the cup from **62 of 100** new positions in
-simulation. Replaying the same motion without looking managed 6, and being told
-exactly where the cup was managed 75.
+## Results
 
-This is early work. It covers one task, picking up a cup or mug, and only the
-Franka Panda has been used to train a model. It hasn't run on a real robot, and
-our own hand tracking hasn't been tested on real footage. **[Read the one-page
-overview](docs/overview.md)** for how it works, who it's for and what isn't
-proven yet, or [watch the animation in full quality](assets/egoalign.mp4).
+**Don't start every training example from the same pose.** We fine-tuned SmolVLA
+on three sets of 50 simulated episodes made from one human clip, then tested
+each on 100 new cup positions. In the disturbed test the cup moves, the arm is
+pushed or the grip opens mid-task.
+
+![Success when something goes wrong: 5% when every example starts the same way, 34% when half start from varied arm poses, 41% when half start just after a mistake](assets/varied_starts.png)
+
+| Training episodes | Normal test | Disturbed test |
+|---|---|---|
+| All start from the same pose | 77% | 5% |
+| Half start from varied arm poses | 84% | 34% |
+| Half start just after a mistake ("recoveries") | 88% | 41% |
+| *For reference: a planner told where the cup is* | *100%* | *98%* |
+
+Varied starting poses explain most of the gain. Recoveries scored highest, but
+their lead over varied starts is within the uncertainty (+7 points, 95% interval
+-2 to +16), so we don't claim the model learned to correct mistakes.
+
+These are averages of three training runs on a simulated Franka Panda, with one
+demo, one generated dataset per row and an older version of the Panda's motion.
+41% is far from reliable. [The full experiment](docs/recovery.md) has the
+details and limits.
+
+**The same pipeline also works for an SO-101, a low-cost arm.** One training run
+with the default training settings scored 93 of 100 in the normal test and 46 of
+100 in the disturbed one, also in simulation. Its cup positions covered a
+smaller area, so don't compare that with the Panda. [More on this
+run](docs/robots.md#a-model-trained-for-the-so-101).
+
+This is early work. It covers one task, picking up a cup or mug. Models have
+been trained for the Panda and the SO-101, but not for the UR5e or xArm7.
+Nothing has run on a real robot, and our own hand tracking hasn't been tested on
+real footage. **[Read the one-page overview](docs/overview.md)** for how it
+works, who it's for and what isn't proven yet, or [watch the animation in full
+quality](assets/egoalign.mp4). The animation shows our first run, which scored
+62 of 100 with an earlier setup.
 
 ## How it works
 
@@ -42,7 +69,7 @@ video ─► 1. extract ─► 3. task-space ─► 4. MuJoCo filter ─► 5. e
 | Sim replication | `register.py`, `sim.py`, `replay.py`, `augment.py`, `cloud/` | ArUco camera registration, MuJoCo robot scene, physics replay, demo augmentation, LeRobot/SmolVLA scripts |
 | Public data | `egodex.py` | Reach, grasp and lift of an [EgoDex](https://github.com/apple/ml-egodex) episode as a demo, no marker needed |
 | Robot arms | `arms.py` | Settings for the Panda, UR5e, xArm7 and SO-101; see [Choose your robot](docs/robots.md) |
-| Recoveries | `recover.py`, `vary.py`, `mix.py` | Episodes that start just after a mistake, or from varied arm poses |
+| Varied starts and recoveries | `vary.py`, `recover.py`, `mix.py` | Episodes that start from varied arm poses, or just after a mistake |
 | Evaluation | `env.py`, `lerobot_plugin/`, `baseline.py`, `nudge.py` | Gymnasium env `egoalign/PickMug-v0`, its LeRobot plug-in, reference scores, seeded disturbances |
 | Reporting | `report.py`, `compare.py` | HTML readiness report; paired comparison of two training sets |
 
@@ -121,8 +148,10 @@ misses too often even when told where the mug is.
    reaches less far.
 
 **Run on a machine with a 24 GB GPU and Python 3.12 or newer, inside the virtual
-environment from [Install](#install).** Training took about an hour on an RTX
-4090.
+environment from [Install](#install).** The default SO-101 run took 86 minutes on a
+rented RTX 4090, about $1.30, with the software and base model already
+downloaded and `TEST=100`.
+
 ```bash
 VIDEO=pick.mp4 MARKER_X=0.35 MARKER_Y=0.25 MARKER_SIZE=0.10 FOV=65 bash cloud/run_all.sh
 DEMO=cup.npz ROBOT=ur5e bash cloud/run_all.sh    # from a public EgoDex clip, below
@@ -136,7 +165,8 @@ The smoke test's mug is at 0.50 m, so with `ROBOT=so101` it also needs
 | `ROBOT` | `panda` | `panda`, `ur5e`, `xarm7` or `so101` |
 | `RADIUS` | the arm's, 0.06 or 0.08 | how far the mug may be from the demo's, in metres |
 | `EPISODES`, `STEPS` | 50, 20000 | training episodes and training steps |
-| `RECOVERIES` | 0.5 | share of episodes that start just after a mistake |
+| `RECOVERIES` | 0.5 | share of episodes that start just after a mistake; the default because it scored highest, though not clearly above `VARIED` |
+| `VARIED` | 0 | share of ordinary picks that start from varied arm poses; to use only these, also set `RECOVERIES=0` |
 | `TEST`, `TEST_SEED` | 20, 1000 | positions per test, and the seed that picks them; use 100 or more for a useful report |
 | `MIN_REGION` | 0.5 | stop if the near, middle or far mugs keep a smaller share of attempts |
 | `MIN_ORACLE` | 0.7 | stop if the motion succeeds less often when told where the mug is |
@@ -153,10 +183,11 @@ egoalign augment cup.npz --robot so101 --recoveries 0.5 --planner hover
 egoalign baseline cup.npz --robot so101 --disturb
 ```
 
-**Does recovery data help?** `cloud/run_recovery.sh` trains with and without it
-and compares the two; its header explains the rules and how to repeat our run.
+**Compare training sets.** `cloud/run_recovery.sh` trains on clean, varied and
+recovery sets and compares them. [The write-up](docs/recovery.md) has the
+command behind our results.
 
-**Repeat the first result (62/100).** It used an earlier Panda motion, kept as
+**Repeat our first run (62/100).** It used an earlier Panda motion, kept as
 `panda-v1`, and no recoveries. Train with those settings, then score the
 baselines and your model on the same 100 placements. Expect a score near 62
 rather than exactly that, since training varies from run to run.
@@ -204,7 +235,7 @@ the mug rose ≥10 cm. Actions are absolute joint targets + gripper (1 = close).
 | 1 ≥10 FPS end-to-end | `python benchmarks/throughput.py VIDEO` | Validation runs ~800 FPS on CPU; full run unmeasured (needs a GPU + real video) |
 | 2 <2 cm MAE at 30° off-angle | `python benchmarks/view_shift.py` | 0.74–0.97 cm when the camera tilt is supplied; 3.8–6.0 cm without it |
 | 3 100% adversarial rejection | `pytest tests/test_validate.py` | 5/5 adversarial rejected (table, reach, base, wrist spin, teleport), feasible ones pass |
-| 4 ≥70% sim success after fine-tune | `cloud/run_all.sh` (SmolVLA) | Not met: 62/100 on new placements (15/20 on the script's own 20, when it looked at the camera every 50 steps, not 10), from one EgoDex clip |
+| 4 ≥70% sim success after fine-tune | `cloud/run_all.sh` (SmolVLA) | Met without disturbances: Panda 88% on 100 positions (three-run average), SO-101 93/100 over a smaller area (one run). The first run missed it: 62/100, and 15/20 on the script's own 20, both looking at the camera every 50 steps, not 10. All from one EgoDex clip |
 
 ## Limitations
 
@@ -214,7 +245,7 @@ the mug rose ≥10 cm. Actions are absolute joint targets + gripper (1 = close).
   better on the usual cup.
 - `process` checks your video against the Panda's limits, whichever arm you
   choose; `augment` then checks the chosen arm.
-- MediaPipe hand tracking is untested on real footage; the result above used
+- MediaPipe hand tracking is untested on real footage; the results above used
   EgoDex's hand tracking.
 - View alignment of the *trajectory* needs the camera tilt (`--camera-rpy`); the
   CLIP embeddings are not used to estimate it.

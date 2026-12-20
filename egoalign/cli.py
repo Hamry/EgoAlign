@@ -191,10 +191,10 @@ def main(argv=None):
     aug.add_argument('episode', help='.npz from `process` with --marker-xy')
     aug.add_argument('--episodes', type=int, default=50)
     aug.add_argument('--recoveries', type=float, default=0.0,
-                     help='share of episodes that start from a mistake, 0-1')
+                     help='share of picks that start just after a mistake, 0-1')
     aug.add_argument('--varied', type=float, default=0.0,
-                     help='share of ordinary picks from varied arm poses, 0-1; '
-                     'a control for --recoveries')
+                     help='share of ordinary picks that start from varied arm '
+                     'poses, 0-1; see docs/recovery.md')
     aug.add_argument('--planner', choices=('ramp', 'hover'), default='ramp',
                      help='clean episodes: shift the demo gradually, or move '
                      'above the mug first, which reaches more positions')

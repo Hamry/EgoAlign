@@ -13,11 +13,20 @@ EPISODES="${EPISODES:-50}"
 STEPS="${STEPS:-20000}"
 WORK="${WORK:-work}"
 ROBOT="${ROBOT:-panda}"
-# Share of episodes that recover from a mistake. As in the recovery experiment,
-# the others then use the hover planner; 0 restores the plain one.
+# Shares of episodes that start just after a mistake, and from varied arm poses;
+# see docs/recovery.md. As there, the others use the hover planner, unless both
+# shares are 0.
 RECOVERIES="${RECOVERIES:-0.5}"
+VARIED="${VARIED:-0}"
+python -c "
+r, v = float('$RECOVERIES'), float('$VARIED')
+raise SystemExit(not (r >= 0 and v >= 0 and r + v <= 1))" || {
+  echo "RECOVERIES=$RECOVERIES and VARIED=$VARIED must be 0 to 1 in total;" \
+    "for varied starts only, set RECOVERIES=0" >&2
+  exit 1
+}
 PLANNER=hover
-[[ ! "$RECOVERIES" =~ ^[0.]+$ ]] || PLANNER=ramp
+[[ ! "$RECOVERIES$VARIED" =~ ^[0.]+$ ]] || PLANNER=ramp
 TEST="${TEST:-20}"  # Positions per test; 100 or more for a useful report.
 TEST_SEED="${TEST_SEED:-1000}"
 export MUJOCO_GL="${MUJOCO_GL:-egl}"
@@ -61,7 +70,7 @@ fi
 # area keeps less than MIN_REGION of its attempts.
 egoalign augment "$DEMO" --episodes "$EPISODES" --robot "$ROBOT" \
   --radius "$RADIUS" --min-region "${MIN_REGION:-0.5}" \
-  --recoveries "$RECOVERIES" --planner "$PLANNER" \
+  --recoveries "$RECOVERIES" --varied "$VARIED" --planner "$PLANNER" \
   --out "$WORK/rollouts"
 python cloud/to_lerobot.py "$WORK/rollouts" --root "$WORK/dataset"
 

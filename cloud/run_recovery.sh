@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Does recovery data help? 50 clean episodes vs 25 clean + 25 recoveries.
+# The result, and what it does not show: docs/recovery.md.
 # An "arm" here is a training set, as in a trial; ROBOT picks the robot arm.
-# Both arms use the hover planner, so only the mistakes differ.
+# All arms use the hover planner, so only where the other 25 start differs.
 # Rules: same demo, episode count, steps and training seeds; every policy is
 # scored on the same 100 normal and 100 disturbed placements, looking at the
 # camera every 10 steps in both tests.
@@ -16,7 +17,8 @@
 #   egoalign compare WORK... --arms varied recovery
 # Finished stages are skipped, so rerun the same command after a stop.
 #   DEMO=cup.npz ROBOT=so101 bash cloud/run_recovery.sh
-#   DEMO=cup.npz ROBOT=panda-v1 bash cloud/run_recovery.sh
+#   DEMO=cup.npz ROBOT=panda-v1 ARMS="clean varied recovery" \
+#     bash cloud/run_recovery.sh
 #                     # the published result, made with the first Panda motion
 #   DEMO=cup.npz STEPS=100 TEST=2 EPISODES=6 SEEDS=1 WORK=smoke \
 #     bash cloud/run_recovery.sh                     # smoke test
@@ -184,7 +186,7 @@ if [[ "$ARMS" == *clean* && "$ARMS" == *recovery* ]]; then
   egoalign compare "$WORK"
 fi
 if [[ "$ARMS" == *varied* ]]; then
-  echo "To compare varied with the other arms, add their WORK folders:"
+  echo "To compare varied with the others, add any other WORK folders:"
   echo "  egoalign compare $WORK WORK... --arms varied recovery"
   echo "  egoalign compare $WORK WORK... --arms clean varied"
 fi

@@ -81,7 +81,7 @@ def save_rollout(path, rollout, instruction, fps, *, robot='panda',
                  kind='clean'):
     """Saves a rendered sim rollout (images, states, actions) as .npz.
 
-    `kind` is 'clean' or the mistake the episode recovers from.
+    `kind` is 'clean', 'varied' or the mistake the episode starts after.
     """
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

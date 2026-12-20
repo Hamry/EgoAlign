@@ -1,7 +1,7 @@
-"""Disturbances, and the corrected motions that recover from them.
+"""Disturbances, and planned picks that start just after them.
 
-Recovery episodes start just after something went wrong. The mistake itself is
-never recorded, so a policy cannot learn to imitate it.
+The mistake itself is never recorded, so a policy cannot learn to imitate it.
+Whether one learns to correct mistakes is unproven: see docs/recovery.md.
 """
 
 import collections

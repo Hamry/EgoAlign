@@ -223,8 +223,10 @@ def _nudge_section(runs, kinds, fired):
             'episode has one seeded problem. The grip opens only once the cup '
             'is lifted 3 cm, so a policy that never gets that far never meets '
             f'that problem. {_fired_note(fired)} Training data made with '
-            '<code>--recoveries</code> contains some of these problems, as '
-            'marked.</p>'
+            '<code>--recoveries</code> has picks that start just after some of '
+            'these problems, as marked. Success here does not show that a '
+            'policy learned to correct mistakes: varied starting poses alone '
+            'can give most of the same gain.</p>'
             + _table(('Problem', 'In recovery training data', 'Episodes',
                       'Success', '95% interval'), rows)
             + '</section>')

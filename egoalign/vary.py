@@ -1,7 +1,7 @@
 """Ordinary picks that begin from varied arm poses; nothing has gone wrong.
 
-A control for `recover`: it shows how much of the benefit of recovery data
-comes from varied starts alone. The hand is open and empty, the mug is still.
+The hand is open and empty, the mug is still. In docs/recovery.md these gave
+most of the benefit of `recover`'s episodes.
 """
 
 import collections

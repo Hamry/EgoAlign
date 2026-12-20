@@ -20,7 +20,7 @@ def episodes(traj, count, scene, radius, seed, size, planner='ramp',
         seed: RNG seed.
         size: Image side length [px].
         planner: 'ramp' or 'hover', for the clean episodes.
-        recoveries: Share of episodes that start from a mistake.
+        recoveries: Share of episodes that start just after a mistake.
         varied: Share of ordinary picks that start from varied arm poses.
         tally: Optional `collections.Counter`, as for `augment.generate`.
 
@@ -30,7 +30,8 @@ def episodes(traj, count, scene, radius, seed, size, planner='ramp',
     if recoveries + varied > 1:
         raise ValueError('recoveries and varied must not exceed 1 together')
     _, radius = augment.prepare(traj, scene, radius)
-    wrong, other = round(count * recoveries), round(count * varied)
+    wrong = round(count * recoveries)
+    other = min(round(count * varied), count - wrong)  # Both may round up.
     clean = count - wrong - other
     args = scene, radius, seed, size
     if planner == 'hover':

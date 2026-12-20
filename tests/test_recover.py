@@ -85,6 +85,14 @@ def test_mix_keeps_the_clean_episodes_and_the_shares():
         mix.episodes(*args, recoveries=0.6, varied=0.6)
 
 
+def test_mix_never_exceeds_the_count_when_both_shares_round_up():
+    traj = make_synthetic_demo.scripted_pick((0.5, 0.0))
+    made = list(mix.episodes(traj, 3, SCENE, 0.08, 0, 64, 'hover',
+                             recoveries=0.5, varied=0.5))
+    assert len(made) == 3
+    assert [kind for kind, *_ in made].count('varied') == 1
+
+
 def test_clean_planned_episodes_start_at_the_demo_start():
     traj = make_synthetic_demo.scripted_pick((0.5, 0.0))
     (kind, _, first), (_, _, second) = recover.generate(
