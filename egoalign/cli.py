@@ -1,15 +1,41 @@
-"""Command line: `egoalign process VIDEO` and `egoalign serve`."""
+"""Command line entry point; see `egoalign --help`."""
 
 import argparse
+import collections
+import functools
 import json
 import math
 import pathlib
 
 from egoalign import align
+from egoalign import arms
 from egoalign import augment
+from egoalign import compare
 from egoalign import export
+from egoalign import mix
 from egoalign import pipeline
 from egoalign import register
+from egoalign import report
+from egoalign import validate
+
+
+def _share(text):
+    """Parses a share between 0 and 1."""
+    value = float(text)
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError(f'{text} is not between 0 and 1')
+    return value
+
+
+def _clean_errors(func):
+    """Makes a command report an unsuitable demo without a traceback."""
+    @functools.wraps(func)
+    def wrapped(args):
+        try:
+            func(args)
+        except ValueError as e:
+            raise SystemExit(f'rejected: {e}') from e
+    return wrapped
 
 
 def _process(args):
@@ -22,29 +48,109 @@ def _process(args):
         args.video, encoder,
         camera_rpy=tuple(math.radians(d) for d in args.camera_rpy),
         fov_deg=args.fov, extrinsics=extrinsics)
-    report = result.summary()
+    summary = result.summary()
     if result.accepted:
         out = args.out / f'{pathlib.Path(args.video).stem}.npz'
-        report['episode'] = str(export.save_episode(out, result,
-                                                    args.instruction))
-    print(json.dumps(report, indent=2))
+        summary['episode'] = str(export.save_episode(out, result,
+                                                     args.instruction))
+    print(json.dumps(summary, indent=2))
 
 
+@_clean_errors
 def _augment(args):
     traj, scene, instruction = export.load_trajectory(args.episode)
     if 'cam_rot' not in scene:
         raise SystemExit('episode has no camera registration; re-run '
                          '`egoalign process` with --marker-xy')
+    scene['robot'] = args.robot
     stem = pathlib.Path(args.episode).stem
-    episodes = augment.generate(traj, args.episodes, scene_kwargs=scene,
-                                radius=args.radius, seed=args.seed,
-                                width=args.size, height=args.size)
+    tally = collections.Counter()
+    episodes = mix.episodes(traj, args.episodes, scene, args.radius, args.seed,
+                            args.size, args.planner, args.recoveries,
+                            args.varied, tally)
     count = 0
-    for count, (mug_xy, rollout) in enumerate(episodes, 1):
+    for count, (kind, mug_xy, rollout) in enumerate(episodes, 1):
         out = export.save_rollout(args.out / f'{stem}_{count:03d}.npz',
-                                  rollout, instruction, traj.fps)
-        print(f'{out}  mug at {mug_xy.round(3).tolist()}')
+                                  rollout, instruction, traj.fps,
+                                  robot=args.robot, kind=kind)
+        print(f'{out}  {kind}, mug at {mug_xy.round(3).tolist()}')
     print(f'{count}/{args.episodes} successful episodes')
+    for region in augment.REGIONS:
+        print(f'  mug {region}: kept {tally[region, True]}, '
+              f'dropped {tally[region, False]}')
+    if count < args.episodes:
+        raise SystemExit('too few episodes')
+    thin = augment.thin_regions(tally, args.min_region)
+    if thin:
+        raise SystemExit(
+            f'kept under {args.min_region:.0%} of mugs in: {", ".join(thin)}; '
+            'training would barely see them. Shrink --radius here and in the '
+            'test, or accept the gap with --min-region 0')
+
+
+def _egodex(args):
+    from egoalign import egodex  # pylint: disable=import-outside-toplevel
+    try:
+        traj, scene = egodex.load_pick(args.episode, args.hand, args.slowdown)
+    except ValueError as e:
+        raise SystemExit(f'rejected: {e}') from e
+    verdict = validate.validate(traj)
+    if not verdict.valid:
+        raise SystemExit(f'rejected: {verdict.reason} at {verdict.frame}')
+    print(f'wrote {export.save_demo(args.out, traj, scene, args.instruction)}')
+
+
+@_clean_errors
+def _baseline(args):
+    from egoalign import baseline  # pylint: disable=import-outside-toplevel
+    from egoalign import env  # pylint: disable=import-outside-toplevel
+    names = ('blind', 'oracle', 'hover') + (('no reaction',) * args.disturb)
+    scores = {}
+    with env.PickMugEnv(args.demo, radius=args.radius,
+                        size=64, robot=args.robot,
+                        disturb=args.disturb) as pick:
+        for name in names:
+            wins = baseline.score(pick, args.episodes, args.seed,
+                                  name != 'blind', name != 'no reaction',
+                                  name == 'hover')
+            scores[name] = [bool(win) for win in wins]
+            print(f'{name}: {sum(wins)}/{len(wins)}', flush=True)
+    if args.json:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps(
+            {'seed': args.seed, 'robot': args.robot, 'radius': pick.radius,
+             'disturb': args.disturb, 'scores': scores}))
+    if sum(scores['oracle']) < args.min_oracle * len(scores['oracle']):
+        raise SystemExit(f'oracle is below {args.min_oracle:.0%}: this demo '
+                         'and arm are not ready to train on')
+
+
+def _report(args):
+    normal, disturbed = args.normal, args.disturbed
+    radius = (arms.ARMS[args.robot].radius if args.radius is None
+              else args.radius)
+    try:
+        if args.arm:
+            normal, disturbed = (
+                list(compare.find(args.normal, args.arm, disturb).values())
+                for disturb in (False, True))
+            if not normal:
+                raise ValueError(f'no {args.arm} results in these folders')
+        page = report.build(normal, disturbed, args.baselines,
+                            args.seed, radius, args.title, args.target,
+                            args.robot)
+    except (ValueError, KeyError) as e:
+        raise SystemExit(f'cannot read results: {e!r}') from e
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(page, encoding='utf-8')
+    print(f'wrote {args.out}')
+
+
+def _compare(args):
+    try:
+        print(compare.summary(args.folders, *args.arms))
+    except (ValueError, KeyError) as e:
+        raise SystemExit(f'cannot compare: {e}') from e
 
 
 def _marker(args):
@@ -84,12 +190,79 @@ def main(argv=None):
                          help='render sim robot episodes from a demo')
     aug.add_argument('episode', help='.npz from `process` with --marker-xy')
     aug.add_argument('--episodes', type=int, default=50)
-    aug.add_argument('--radius', type=float, default=0.08,
-                     help='max mug offset from the demo [m]')
+    aug.add_argument('--recoveries', type=float, default=0.0,
+                     help='share of picks that start just after a mistake, 0-1')
+    aug.add_argument('--varied', type=float, default=0.0,
+                     help='share of ordinary picks that start from varied arm '
+                     'poses, 0-1; see docs/recovery.md')
+    aug.add_argument('--planner', choices=('ramp', 'hover'), default='ramp',
+                     help='clean episodes: shift the demo gradually, or move '
+                     'above the mug first, which reaches more positions')
     aug.add_argument('--size', type=int, default=256, help='image size [px]')
     aug.add_argument('--seed', type=int, default=0)
     aug.add_argument('--out', type=pathlib.Path, default='rollouts')
+    aug.add_argument('--min-region', type=_share, default=0.5,
+                     help='fail if the near, middle or far mugs keep a '
+                     'smaller share of attempts; 0 accepts any gap')
     aug.set_defaults(func=_augment)
+
+    ego = sub.add_parser('egodex', help='turn an EgoDex episode into a demo')
+    ego.add_argument('episode', help='EgoDex .hdf5 file')
+    ego.add_argument('--instruction', required=True)
+    ego.add_argument('--hand', choices=('left', 'right'), default='right')
+    ego.add_argument('--slowdown', type=float, default=2.0,
+                     help='time stretch, to respect robot joint speeds')
+    ego.add_argument('--out', type=pathlib.Path, default='demo.npz')
+    ego.set_defaults(func=_egodex)
+
+    base = sub.add_parser('baseline',
+                          help='score blind and oracle replays of a demo')
+    base.add_argument('demo', help='.npz from `process` or `egodex`')
+    base.add_argument('--episodes', type=int, default=20)
+    base.add_argument('--seed', type=int, default=1000,
+                      help='first episode seed; matches lerobot-eval')
+    base.add_argument('--min-oracle', type=_share, default=0.0,
+                      help='fail if the oracle succeeds less often (0 to 1)')
+    base.add_argument('--disturb', action='store_true',
+                      help='nudge the mug, arm or gripper in every episode')
+    base.add_argument('--json', type=pathlib.Path,
+                      help='also write the scores, for `report`')
+    base.set_defaults(func=_baseline)
+
+    rep = sub.add_parser('report', help='write an HTML readiness report')
+    rep.add_argument('normal', type=pathlib.Path, nargs='+',
+                     help='lerobot-eval eval_info.json, one per training seed; '
+                     'with --arm, result folders of cloud/run_recovery.sh')
+    rep.add_argument('--arm', choices=compare.SETS,
+                     help='find this training set\'s results in the folders')
+    rep.add_argument('--disturbed', type=pathlib.Path, nargs='+', default=[],
+                     help='the same for the disturbed test')
+    rep.add_argument('--baselines', type=pathlib.Path, nargs='+', default=[],
+                     help='files from `baseline --json`')
+    rep.add_argument('--seed', type=int, required=True,
+                     help='first episode seed given to lerobot-eval')
+    rep.add_argument('--target', type=float, default=0.95,
+                     help='success rate needed per task, 0-1')
+    rep.add_argument('--title', default='Policy readiness report')
+    rep.add_argument('--out', type=pathlib.Path, default='report.html')
+    rep.set_defaults(func=_report)
+
+    for command in (aug, base, rep):
+        command.add_argument('--radius', type=float,
+                             help="max mug offset from the demo [m]; default "
+                             "is the arm's")
+        command.add_argument('--robot', choices=arms.ARMS, default='panda',
+                             help='arm to simulate; mounts, limits and what '
+                             'is not checked are in docs/robots.md')
+
+    comp = sub.add_parser(
+        'compare', help='compare two training sets, paired by position')
+    comp.add_argument('folders', type=pathlib.Path, nargs='+',
+                      help='WORK folders of cloud/run_recovery.sh')
+    comp.add_argument('--arms', nargs=2, choices=compare.SETS,
+                      default=('clean', 'recovery'), metavar=('BASE', 'OTHER'),
+                      help='training sets to compare, as OTHER minus BASE')
+    comp.set_defaults(func=_compare)
 
     marker = sub.add_parser('marker', help='write a printable ArUco marker')
     marker.add_argument('out', nargs='?', type=pathlib.Path,
@@ -106,6 +279,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if getattr(args, 'marker_size', 1) <= 0:
         parser.error('--marker-size must be positive')
+    if getattr(args, 'slowdown', 1) <= 0:
+        parser.error('--slowdown must be positive')
+    shares = getattr(args, 'recoveries', 0), getattr(args, 'varied', 0)
+    if min(shares) < 0 or sum(shares) > 1:
+        parser.error('--recoveries and --varied must be 0 to 1 in total')
+    if not 0 < getattr(args, 'target', 0.5) < 1:
+        parser.error('--target must be between 0 and 1')
     args.func(args)
 
 
