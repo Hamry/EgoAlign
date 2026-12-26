@@ -41,8 +41,7 @@ def intervals(rows, target):
     for i, (label, rate, is_policy) in enumerate(rows):
         y = 8 + step * (i + 0.5)
         kind = 'policy' if is_policy else 'reference'
-        tip = (f'{label}: {rate.value:.0%}, 95% interval '
-               f'{rate.low:.0%} to {rate.high:.0%}')
+        tip = f'{label}: {rate}, with its 95% interval'
         body.append(
             f'<g class="{kind}" {_tip(tip)}>'
             f'<rect class="hit" x="0" y="{y - step / 2}" width="480" '

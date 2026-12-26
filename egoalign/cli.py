@@ -27,6 +27,13 @@ def _share(text):
     return value
 
 
+def _positive(text):
+    """Parses a whole number of at least 1."""
+    if int(text) < 1:
+        raise argparse.ArgumentTypeError(f'{text} is below 1')
+    return int(text)
+
+
 def _clean_errors(func):
     """Makes a command report an unsuitable demo without a traceback."""
     @functools.wraps(func)
@@ -101,26 +108,32 @@ def _egodex(args):
     print(f'wrote {export.save_demo(args.out, traj, scene, args.instruction)}')
 
 
+def _rate(flags):
+    return report.wilson(sum(flags) / len(flags), len(flags))
+
+
 @_clean_errors
 def _baseline(args):
     from egoalign import baseline  # pylint: disable=import-outside-toplevel
     from egoalign import env  # pylint: disable=import-outside-toplevel
     names = ('blind', 'oracle', 'hover') + (('no reaction',) * args.disturb)
-    scores = {}
+    scores, stages = {}, {}
     with env.PickMugEnv(args.demo, radius=args.radius,
                         size=64, robot=args.robot,
                         disturb=args.disturb) as pick:
         for name in names:
-            wins = baseline.score(pick, args.episodes, args.seed,
-                                  name != 'blind', name != 'no reaction',
-                                  name == 'hover')
-            scores[name] = [bool(win) for win in wins]
-            print(f'{name}: {sum(wins)}/{len(wins)}', flush=True)
+            results = baseline.score(pick, args.episodes, args.seed,
+                                     name != 'blind', name != 'no reaction',
+                                     name == 'hover')
+            stages[name] = {s: [r[s] for r in results] for s in env.STAGES}
+            scores[name] = stages[name]['lifted']
+            print(f'{name}: ' + ', '.join(f'{s} {_rate(f)}' for s, f
+                                          in stages[name].items()), flush=True)
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(
             {'seed': args.seed, 'robot': args.robot, 'radius': pick.radius,
-             'disturb': args.disturb, 'scores': scores}))
+             'disturb': args.disturb, 'scores': scores, 'stages': stages}))
     if sum(scores['oracle']) < args.min_oracle * len(scores['oracle']):
         raise SystemExit(f'oracle is below {args.min_oracle:.0%}: this demo '
                          'and arm are not ready to train on')
@@ -222,7 +235,7 @@ def main(argv=None):
     base = sub.add_parser('baseline',
                           help='score blind and oracle replays of a demo')
     base.add_argument('demo', help='.npz from `process` or `egodex`')
-    base.add_argument('--episodes', type=int, default=20)
+    base.add_argument('--episodes', type=_positive, default=20)
     base.add_argument('--seed', type=int, default=1000,
                       help='first episode seed; matches lerobot-eval')
     base.add_argument('--min-oracle', type=_share, default=0.0,

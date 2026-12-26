@@ -150,7 +150,7 @@ evaluate() {  # evaluate ARM SEED DISTURB
     --env.discover_packages_path=egoalign.lerobot_plugin \
     --env.type=egoalign --env.demo="$DEMO" --env.disturb="$3" \
     --env.robot="$ROBOT" --env.radius="$RADIUS" \
-    --env.nudge_log="$out/nudges.jsonl" \
+    --env.nudge_log="$out/nudges.jsonl" --env.stage_log="$out/stages.jsonl" \
     --eval.n_episodes="$TEST" --eval.batch_size=1 --seed="$TEST_SEED" \
     --output_dir="$out"
 }

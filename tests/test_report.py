@@ -29,6 +29,9 @@ def _eval(path, wins):
 def test_wilson_matches_known_interval():
     r = report.wilson(0.62, 100)
     assert (round(r.low, 3), round(r.high, 3)) == (0.522, 0.709)
+    assert str(r) == '62% [52–71%] (n=100)'
+    assert report.overlaps(r, report.wilson(0.7, 100))
+    assert not report.overlaps(r, report.wilson(0.9, 100))
 
 
 def test_verdict_needs_enough_evidence():
@@ -47,8 +50,12 @@ def test_extra_runs_do_not_narrow_the_interval():
 def test_page_escapes_title_and_rejects_mismatched_tests(tmp_path):
     normal = _eval(tmp_path / 'a.json', [True, False, True])
     rough = _eval(tmp_path / 'b.json', [False, False, True])
+    (tmp_path / 'stages.jsonl').write_text(''.join(
+        json.dumps({'seed': 7 + i, 'reached': True, 'grasped': i < 2,
+                    'lifted': i == 0}) + '\n' for i in range(3)))
     page = report.build([normal], [rough], [], 7, 0.08, '<b>x</b>', 0.95)
     assert '<b>x</b>' not in page
+    assert str(report.wilson(2 / 3, 3)) in page
     assert 'Disturbed test' in page
     with pytest.raises(ValueError, match='length'):
         report.build([normal], [_eval(tmp_path / 'c.json', [True])], [], 7,
@@ -77,7 +84,8 @@ def test_min_oracle_stops_after_writing_the_scores(tmp_path, monkeypatch,
 
     def score(_, episodes, __, oracle, ___, hover):
         # Only the oracle may decide, not the hover planner scored after it.
-        return [oracle and hover != oracle_wins] * episodes
+        win = oracle and hover != oracle_wins
+        return [dict.fromkeys(env.STAGES, win)] * episodes
     monkeypatch.setattr(baseline, 'score', score)
     scores = tmp_path / 'scores.json'
     args = ['baseline', str(demo), '--episodes', '2', '--min-oracle', '0.7',
@@ -101,6 +109,7 @@ def test_baseline_scores_carry_the_arms_own_area(tmp_path):
               '--seed', '7', '--json', str(scores)])
     data = json.loads(scores.read_text())
     assert (data['robot'], data['radius']) == ('so101', 0.06)
+    assert data['stages']['oracle']['lifted'] == data['scores']['oracle']
     args = ['report', str(_eval(tmp_path / 'a.json', [True])), '--baselines',
             str(scores), '--seed', '7', '--out', str(page), '--robot']
     cli.main(args + ['so101'])
@@ -130,11 +139,12 @@ def test_compare_and_report_merge_folders(tmp_path, capsys):
     text = compare.summary([one, two])
     assert '+100.0  [+100.0, +100.0]' in text
     assert '+50.0' in text and 'between training runs' in text
+    assert text.count(']  overlap\n') == 2  # Seed 2 and the average.
     out = tmp_path / 'r.html'
     cli.main(['report', str(one), str(two), '--arm', 'recovery', '--seed', '1',
               '--out', str(out)])
     page = out.read_text(encoding='utf-8')
-    assert 'Each run: 100%, 50%' in page
+    assert 'Each run: 100% [51–100%] (n=4), 50%' in page
     assert 'Seed 2' in page and 'Average of runs' in page
     capsys.readouterr()
 

@@ -10,8 +10,10 @@ from gymnasium.utils import seeding
 import numpy as np
 
 from egoalign import charts
+from egoalign import env
 from egoalign import nudge
 from egoalign import recover
+from egoalign import replay
 from egoalign import report_page
 
 Z95 = 1.96
@@ -25,20 +27,32 @@ NAMES = {'blind': 'Blind replay', 'oracle': 'Told the position',
 
 @dataclasses.dataclass(frozen=True)
 class Rate:
-    """A success rate with its 95% Wilson interval."""
+    """A success rate with its 95% Wilson interval over `n` trials."""
 
     value: float
     low: float
     high: float
+    n: int
+
+    def __str__(self):
+        return (f'{self.value:.0%} [{self.low * 100:.0f}–{self.high:.0%}] '
+                f'(n={self.n})')
 
 
 def wilson(value, n):
     """95% Wilson interval for a success share `value` over `n` trials."""
+    if not n:
+        return Rate(value, 0.0, 1.0, 0)
     centre = value + Z95**2 / (2 * n)
     spread = Z95 * math.sqrt(value * (1 - value) / n + Z95**2 / (4 * n**2))
     scale = 1 + Z95**2 / n
     return Rate(value, max(0.0, (centre - spread) / scale),
-                min(1.0, (centre + spread) / scale))
+                min(1.0, (centre + spread) / scale), n)
+
+
+def overlaps(a, b):
+    """Whether two rates' intervals overlap, so their gap may be chance."""
+    return a.low <= b.high and b.low <= a.high
 
 
 def load_runs(paths):
@@ -55,6 +69,25 @@ def load_runs(paths):
     if not runs[0] or len({len(run) for run in runs}) > 1:
         raise ValueError('runs need the same, non-zero number of episodes')
     return np.array(runs)
+
+
+def load_stages(paths, count):
+    """{stage: (runs, episodes) flags} from the stages.jsonl beside each path.
+
+    Returns:
+        None if any run has no log, or one not of `count` episodes.
+    """
+    runs = []
+    for path in paths:
+        log = path.with_name('stages.jsonl')
+        if not log.exists():
+            return None
+        runs.append([json.loads(line) for line in
+                     log.read_text(encoding='utf-8').splitlines()])
+        if len(runs[-1]) != count:
+            return None
+    return {s: np.array([[e[s] for e in run] for run in runs])
+            for s in env.STAGES}
 
 
 def episodes(seed, n, radius):
@@ -95,8 +128,11 @@ def verdict(normal, disturbed, target):
 
 
 def _baselines(paths, seed, n, radius, robot):
-    """Reference rates as {disturb: {name: Rate}}, for matching tests only."""
-    found = {False: {}, True: {}}
+    """Reference rates as {disturb: {name: Rate}}, for matching tests only.
+
+    Also returns their stage rates as {disturb: {name: {stage: Rate}}}.
+    """
+    found, stages = {False: {}, True: {}}, {False: {}, True: {}}
     for path in paths:
         data = json.loads(path.read_text())
         if data['seed'] != seed or data['radius'] != radius:
@@ -107,7 +143,12 @@ def _baselines(paths, seed, n, radius, robot):
             if len(wins) != n:
                 raise ValueError(f'{path} has {len(wins)} episodes, not {n}')
             found[data['disturb']][name] = rate(np.array([wins]))
-    return found
+        for name, flags in data.get('stages', {}).items():
+            if any(len(flags[s]) != n for s in env.STAGES):
+                raise ValueError(f'{path} has stages for other episodes')
+            stages[data['disturb']][name] = {
+                s: rate(np.array([flags[s]])) for s in env.STAGES}
+    return found, stages
 
 
 def _tile(label, value, note):
@@ -119,11 +160,11 @@ def _each_run(runs):
     if len(runs) == 1:
         return ''
     return '</small><small>Each run: ' + ', '.join(
-        f'{run.mean():.0%}' for run in runs)
+        str(rate(run[None])) for run in runs)
 
 
 def _range(r):
-    return f'{r.low:.0%} to {r.high:.0%}'
+    return f'{r.low:.0%} to {r.high:.0%} (n={r.n})'
 
 
 def _table(head, rows):
@@ -142,12 +183,17 @@ def run_names(paths):
 
 
 def _rates_section(tests, references, target, names):
-    parts, table = [], []
+    parts, table, close = [], [], []
     for title, runs, disturb in tests:
         rows = [('Fine-tuned policy', rate(runs), True)] + [
             (NAMES.get(name, name), r, False)
             for name, r in references[disturb].items()]
         rows.sort(key=lambda row: row[1].value)
+        near = [name for name, r, mine in rows
+                if not mine and overlaps(r, rate(runs))]
+        if near:
+            close.append(f'{title}: its interval overlaps {", ".join(near)}, '
+                         'so that difference may be chance.')
         if len(runs) > 1:
             policy = next(i for i, row in enumerate(rows) if row[2])
             rows[policy] = ('Average of runs', *rows[policy][1:])
@@ -161,7 +207,8 @@ def _rates_section(tests, references, target, names):
             'bars are 95% intervals. Blue is the fine-tuned policy. The '
             'dashed line is the '
             f'{target:.0%} target.</p><div class="pair">{"".join(parts)}</div>'
-            '<details><summary>Show as a table</summary>'
+            + ''.join(f'<p>{c}</p>' for c in close)
+            + '<details><summary>Show as a table</summary>'
             + _table(('Test', 'Method', 'Success', '95% interval'), table)
             + '</details></section>')
 
@@ -217,8 +264,7 @@ def _nudge_section(runs, kinds, fired):
         if picked.size:
             r = rate(picked)
             trained = 'Yes' if kind in recover.TRAIN_KINDS else 'No'
-            rows.append((name, trained, picked.shape[1], f'{r.value:.0%}',
-                         _range(r)))
+            rows.append((name, trained, f'{r.value:.0%}', _range(r)))
     return ('<section><h2>When something goes wrong</h2><p>Each disturbed '
             'episode has one seeded problem. The grip opens only once the cup '
             'is lifted 3 cm, so a policy that never gets that far never meets '
@@ -227,8 +273,36 @@ def _nudge_section(runs, kinds, fired):
             'these problems, as marked. Success here does not show that a '
             'policy learned to correct mistakes: varied starting poses alone '
             'can give most of the same gain.</p>'
-            + _table(('Problem', 'In recovery training data', 'Episodes',
-                      'Success', '95% interval'), rows)
+            + _table(('Problem', 'In recovery training data', 'Success',
+                      '95% interval'), rows)
+            + '</section>')
+
+
+def _stage_section(tests, policy, references, scored):
+    rows, unstaged = [], set()
+    for (title, _, disturb), flags in zip(tests, policy):
+        unstaged |= scored[disturb].keys() - references[disturb].keys()
+        named = [('Fine-tuned policy', {s: rate(f) for s, f in flags.items()})
+                 ] if flags else []
+        named += [(NAMES.get(n, n), r) for n, r in references[disturb].items()]
+        rows += [(title, html.escape(name), *(str(r[s]) for s in env.STAGES))
+                 for name, r in named]
+    if not rows:
+        return ''
+    missing = ('' if all(policy) else ' The fine-tuned policy\'s stages were '
+               'not logged for every episode: run lerobot-eval with '
+               '<code>--env.stage_log</code> into an empty folder.')
+    if unstaged:
+        missing += (' No stages for ' + ', '.join(
+            NAMES.get(n, n) for n in sorted(unstaged))
+                    + ': re-run <code>egoalign baseline --json</code>.')
+    return ('<section><h2>How far it gets</h2><p>Partial credit per episode. '
+            'Reached: the gripper came within '
+            f'{env.REACH_DISTANCE * 100:.0f} cm of the cup. Grasped: the '
+            'closed fingers held it. Lifted: it rose '
+            f'{replay.LIFT_SUCCESS * 100:.0f} cm, which is success.{missing}'
+            '</p>' + _table(('Test', 'Method', *(s.capitalize()
+                                                 for s in env.STAGES)), rows)
             + '</section>')
 
 
@@ -285,7 +359,7 @@ def build(normal, disturbed, baselines, seed, radius, title, target,
     if tests[-1][1].shape != tests[0][1].shape:
         raise ValueError('normal and disturbed tests differ in length or runs')
     offsets, kinds = episodes(seed, count, radius)
-    references = _baselines(baselines, seed, count, radius, robot)
+    references, stage_refs = _baselines(baselines, seed, count, radius, robot)
     rates = [rate(runs) for _, runs, _ in tests]
     css, headline, why = verdict(rates[0], rates[1] if disturbed else None,
                                  target)
@@ -303,7 +377,11 @@ def build(normal, disturbed, baselines, seed, radius, title, target,
     if disturbed:
         sections.append(_nudge_section(tests[1][1], kinds,
                                        load_fired(disturbed)))
-    sections.append(_chain_section(tests))
+    stages = [load_stages(normal, count)]
+    if disturbed:
+        stages.append(load_stages(disturbed, count))
+    sections += [_stage_section(tests, stages, stage_refs, references),
+                 _chain_section(tests)]
     return report_page.PAGE.format(
         title=html.escape(title), css=css, headline=headline, why=why,
         tiles=''.join(tiles), sections=''.join(sections),

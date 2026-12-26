@@ -29,6 +29,7 @@ class EgoAlignEnvConfig(EnvConfig):
     disturb: bool = False
     nudge_log: str = ''
     visual: str = 'clean'
+    stage_log: str = ''
     features_map: dict[str, str] = dataclasses.field(default_factory=lambda: {
         'action': 'action',
         'agent_pos': 'observation.state',
@@ -52,4 +53,5 @@ class EgoAlignEnvConfig(EnvConfig):
         """Arguments for `PickMugEnv`."""
         return {'demo': self.demo, 'radius': self.radius, 'size': self.size,
                 'robot': self.robot, 'disturb': self.disturb,
-                'nudge_log': self.nudge_log, 'visual': self.visual}
+                'nudge_log': self.nudge_log, 'visual': self.visual,
+                'stage_log': self.stage_log}

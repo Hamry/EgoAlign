@@ -225,6 +225,16 @@ egoalign baseline cup.npz    # blind: ignores the mug; oracle: told where it is
 `gymnasium.make('egoalign/PickMug-v0', demo='cup.npz', robot='so101')`. With
 LeRobot, pass
 `--env.discover_packages_path=egoalign.lerobot_plugin --env.type=egoalign`.
+Besides `is_success`, each step's `info` says which stages the episode has
+reached so far: `reached` (gripper within 5 cm of the mug), `grasped` (closed
+fingers holding it) and `lifted` (risen 10 cm: success). Add
+`--env.stage_log=stages.jsonl` beside lerobot-eval's output and the report shows
+them as stage rates.
+
+**Reading the numbers.** Every success rate the tools print carries a 95%
+Wilson interval and its trial count, as in `oracle: reached 100% [96–100%]
+(n=100), grasped 99% [95–100%] (n=100), lifted 98% [93–99%] (n=100)`. When two
+intervals overlap, the report and `compare` say so: the gap may be chance.
 
 Sim notes: the mug is a 6×6×10 cm box stand-in (flat faces grasp reliably), the
 Panda's gripper servo is stiffened 3× (stock squeezes ~3 N), and success means

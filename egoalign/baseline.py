@@ -57,6 +57,12 @@ def run_episode(env, seed, oracle, react=True, hover=False):
 
 
 def score(env, episodes, seed, oracle, react=True, hover=False):
-    """Returns a success flag per episode, seeded `seed`, `seed` + 1, ..."""
-    return [run_episode(env, seed + i, oracle, react, hover)[0]
-            for i in range(episodes)]
+    """Returns `env.STAGES` flags per episode, seeded `seed`, `seed` + 1, ...
+
+    'lifted' is success.
+    """
+    results = []
+    for i in range(episodes):
+        run_episode(env, seed + i, oracle, react, hover)
+        results.append(dict(env.unwrapped.stages))
+    return results

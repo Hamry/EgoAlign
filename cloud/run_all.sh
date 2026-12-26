@@ -124,6 +124,7 @@ evaluate() {  # evaluate FOLDER DISTURB: looks at the camera every 10 steps
     --env.disturb="$2" \
     --env.visual="$VISUAL" \
     --env.nudge_log="$1/nudges.jsonl" \
+    --env.stage_log="$1/stages.jsonl" \
     --eval.n_episodes="$TEST" \
     --eval.batch_size=1 \
     --seed="$TEST_SEED" \

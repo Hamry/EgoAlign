@@ -160,3 +160,36 @@ def look_at(eye, target):
 def mug_height(data):
     """Height of the mug centre above its resting height [m]."""
     return data.body('mug').xpos[2] - MUG_HALF_HEIGHT
+
+
+def mug_contacts(model, data):
+    """Ids of the bodies touching the mug, other than the world."""
+    mug = model.body('mug').id
+    pairs = model.geom_bodyid[data.contact.geom]
+    return set((pairs[(pairs == mug).any(1)].sum(1) - mug).tolist()) - {0}
+
+
+def _within(model, body, root):
+    while body and body != root:
+        body = model.body_parentid[body]
+    return body == root
+
+
+def jaws(model, arm):
+    """Body-id sets of the gripper's two jaws; a grasp touches both.
+
+    Args:
+        model: Compiled scene.
+        arm: Its `arms.ArmSpec`.
+    """
+    tool = model.body(arm.tcp_body).id
+    inside = [b for b in range(model.nbody) if _within(model, b, tool)]
+    # ponytail: jaws found by 'left'/'right' in body names; add per-arm jaw
+    # bodies to ArmSpec if a new gripper names them otherwise.
+    sides = [{b for b in inside if side in model.body(b).name}
+             for side in ('left', 'right')]
+    if all(sides):
+        return sides
+    # One moving jaw closing on the tool body, as on the SO-101.
+    moving = model.jnt_bodyid[model.joint(arm.fingers[0]).id]
+    return [{b for b in inside if _within(model, b, moving)}, {tool}]

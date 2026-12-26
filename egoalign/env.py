@@ -1,7 +1,8 @@
 """Gymnasium environment: lift the mug, seen from the demo's camera.
 
 Registered as `egoalign/PickMug-v0`. Observations follow the LeRobot layout
-(`pixels`, `agent_pos`) and `info['is_success']` reports the outcome.
+(`pixels`, `agent_pos`) and `info['is_success']` reports the outcome. `info`
+also carries each of STAGES, True once the episode has reached it.
 """
 
 import json
@@ -25,6 +26,28 @@ SIZE = 256
 EXTRA_STEPS = 60
 # More room in a disturbed episode, to notice and redo the pick.
 RECOVERY_STEPS = 100
+# Partial credit for a pick, in order; 'lifted' is success.
+STAGES = ('reached', 'grasped', 'lifted')
+# Tool centre to mug centre that counts as reached [m].
+REACH_DISTANCE = 0.05
+
+
+def stages(model, data, arm, jaws):
+    """Which of STAGES hold at this instant; `jaws` from `sim.jaws`."""
+    mug = data.body('mug').xpos
+    touching = sim.mug_contacts(model, data)
+    held = arm.is_closed(data) and all(jaw & touching for jaw in jaws)
+    return {'reached': bool(np.linalg.norm(data.site('tcp').xpos - mug)
+                            <= REACH_DISTANCE),
+            'grasped': bool(held),
+            'lifted': bool(sim.mug_height(data) >= replay.LIFT_SUCCESS)}
+
+
+def _append(path, record):
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a', encoding='utf-8') as f:
+        f.write(json.dumps(record) + '\n')
 
 
 class PickMugEnv(gymnasium.Env):
@@ -38,7 +61,7 @@ class PickMugEnv(gymnasium.Env):
 
     def __init__(self, demo, radius=None, size=SIZE, max_steps=None,
                  render_mode='rgb_array', robot='panda', disturb=False,
-                 nudge_log='', visual='clean'):
+                 nudge_log='', visual='clean', stage_log=''):
         """Loads the demo.
 
         Args:
@@ -57,6 +80,8 @@ class PickMugEnv(gymnasium.Env):
             visual: 'clean' for the plain scene; 'shifted' for lights,
                 colours and textures outside the training randomization, plus
                 distractors, drawn anew per mug placement.
+            stage_log: Optional .jsonl file that gains one line per finished
+                episode, with its seed and STAGES.
 
         Raises:
             ValueError: If the demo has no camera pose, its start pose is
@@ -80,6 +105,7 @@ class PickMugEnv(gymnasium.Env):
                                    or 2 * len(self.traj) + EXTRA_STEPS
                                    + RECOVERY_STEPS * disturb)
         self._disturb, self._nudge_log = disturb, nudge_log
+        self._stage_log = stage_log
         self._grasp_xy = self.traj.poses[augment.grasp_frame(self.traj), :2]
         augment.check_demo(self.traj, self._arm)
         start = replay.joint_path(self._build(self._grasp_xy), self.traj[:1])
@@ -118,19 +144,13 @@ class PickMugEnv(gymnasium.Env):
         self._data = replay.reset(self._model, self._start)
         self._renderer = mujoco.Renderer(self._model, self._size, self._size)
         self._steps = 0
+        self.stages = dict.fromkeys(STAGES, False)
+        self._jaws = sim.jaws(self._model, self._arm)
         self.nudge = (nudge.Nudge(self.np_random, self.traj, offset,
                                   self.radius, self._arm)
                       if self._disturb else None)
-        return self._observe(), {'is_success': False,
+        return self._observe(), {'is_success': False, **self.stages,
                                  'offset': np.asarray(offset)}
-
-    def _log_nudge(self, success):
-        path = pathlib.Path(self._nudge_log)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open('a', encoding='utf-8') as f:
-            f.write(json.dumps({'seed': self._seed, 'kind': self.nudge.kind,
-                                'fired': self.nudge.fired,
-                                'success': success}) + '\n')
 
     def recovery_actions(self):
         """Corrective actions from here, using the mug's true position."""
@@ -143,12 +163,22 @@ class PickMugEnv(gymnasium.Env):
         replay.apply_action(self._data, action)
         mujoco.mj_step(self._model, self._data, self._substeps)
         self._steps += 1
-        success = bool(sim.mug_height(self._data) >= replay.LIFT_SUCCESS)
+        now = stages(self._model, self._data, self._arm, self._jaws)
+        self.stages = {k: self.stages[k] or now[k] for k in STAGES}
+        success = now['lifted']
         truncated = not success and self._steps >= self._max_episode_steps
-        if self.nudge and self._nudge_log and (success or truncated):
-            self._log_nudge(success)
+        if success or truncated:
+            self._log(success)
         return (self._observe(), float(success), success, truncated,
-                {'is_success': success})
+                {'is_success': success, **self.stages})
+
+    def _log(self, success):
+        if self.nudge and self._nudge_log:
+            _append(self._nudge_log, {
+                'seed': self._seed, 'kind': self.nudge.kind,
+                'fired': self.nudge.fired, 'success': success})
+        if self._stage_log:
+            _append(self._stage_log, {'seed': self._seed, **self.stages})
 
     def render(self):
         """Returns the latest camera image."""

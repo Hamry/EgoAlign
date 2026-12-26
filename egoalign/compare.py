@@ -14,7 +14,9 @@ RESAMPLES = 10000
 # May differ between runs; 'eval' has a batch size set by the machine.
 _FREE = ('seed', 'output_dir', 'job_name', 'resume', 'checkpoint_path', 'eval')
 NOTE = """\
-Intervals pair the training sets by cup position. They do not cover variation
+Rates carry 95% Wilson intervals; 'overlap' marks rows where they overlap, so
+the two rates alone do not show a difference. Difference intervals pair the
+training sets by cup position. They do not cover variation
 between training runs: judge that from the spread across seeds. All seeds share
 one demo and one generated dataset per training set, so they also cannot show
 whether another demo or dataset would give the same result."""
@@ -48,9 +50,10 @@ def paired_interval(diffs):
 def _row(label, base, other):
     diffs = other - base
     low, high = paired_interval(diffs)
-    return (f'{label:>9}  {base.mean():>8.0%}  {other.mean():>8.0%}  '
+    rates = [report.wilson(float(x.mean()), len(x)) for x in (base, other)]
+    return (f'{label:>9}  {rates[0]!s:>22}  {rates[1]!s:>22}  '
             f'{diffs.mean() * 100:>+6.1f}  [{low * 100:+.1f}, '
-            f'{high * 100:+.1f}]')
+            f'{high * 100:+.1f}]' + '  overlap' * report.overlaps(*rates))
 
 
 def _kinds(trained):
@@ -178,7 +181,7 @@ def summary(folders, base='clean', other='recovery'):
         if first.shape != second.shape:
             raise ValueError(f'{title}: the arms differ in test length')
         lines += [f'{title}, {first.shape[1]} positions, difference in points',
-                  f'     seed  {base:>8}  {other:>8}    diff  95% interval']
+                  f'     seed  {base:>22}  {other:>22}    diff  95% interval']
         lines += [_row(str(seed), *pair)
                   for seed, *pair in zip(paths[0], first, second)]
         if len(first) > 1:
