@@ -63,6 +63,7 @@ def _augment(args):
         raise SystemExit('episode has no camera registration; re-run '
                          '`egoalign process` with --marker-xy')
     scene['robot'] = args.robot
+    scene['visuals'] = 'train' if args.randomize_visuals else None
     stem = pathlib.Path(args.episode).stem
     tally = collections.Counter()
     episodes = mix.episodes(traj, args.episodes, scene, args.radius, args.seed,
@@ -204,6 +205,9 @@ def main(argv=None):
     aug.add_argument('--min-region', type=_share, default=0.5,
                      help='fail if the near, middle or far mugs keep a '
                      'smaller share of attempts; 0 accepts any gap')
+    aug.add_argument('--randomize-visuals', action='store_true',
+                     help='vary lights, colours, textures, camera pose and '
+                     'distractors per episode, for sim-to-real transfer')
     aug.set_defaults(func=_augment)
 
     ego = sub.add_parser('egodex', help='turn an EgoDex episode into a demo')

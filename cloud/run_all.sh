@@ -27,6 +27,14 @@ raise SystemExit(not (r >= 0 and v >= 0 and r + v <= 1))" || {
 }
 PLANNER=hover
 [[ ! "$RECOVERIES$VARIED" =~ ^[0.]+$ ]] || PLANNER=ramp
+# RANDOMIZE_VISUALS=1 varies training looks; VISUAL=shifted tests unseen ones.
+VISUAL="${VISUAL:-clean}"
+[[ "$VISUAL" =~ ^(clean|shifted)$ ]] || {
+  echo "VISUAL=$VISUAL must be clean or shifted" >&2
+  exit 1
+}
+LOOKS=()
+[[ "${RANDOMIZE_VISUALS:-0}" != 1 ]] || LOOKS=(--randomize-visuals)
 TEST="${TEST:-20}"  # Positions per test; 100 or more for a useful report.
 TEST_SEED="${TEST_SEED:-1000}"
 export MUJOCO_GL="${MUJOCO_GL:-egl}"
@@ -71,7 +79,7 @@ fi
 egoalign augment "$DEMO" --episodes "$EPISODES" --robot "$ROBOT" \
   --radius "$RADIUS" --min-region "${MIN_REGION:-0.5}" \
   --recoveries "$RECOVERIES" --varied "$VARIED" --planner "$PLANNER" \
-  --out "$WORK/rollouts"
+  "${LOOKS[@]}" --out "$WORK/rollouts"
 python cloud/to_lerobot.py "$WORK/rollouts" --root "$WORK/dataset"
 
 # Fail before the paid training, not after it.
@@ -114,6 +122,7 @@ evaluate() {  # evaluate FOLDER DISTURB: looks at the camera every 10 steps
     --env.robot="$ROBOT" \
     --env.radius="$RADIUS" \
     --env.disturb="$2" \
+    --env.visual="$VISUAL" \
     --env.nudge_log="$1/nudges.jsonl" \
     --eval.n_episodes="$TEST" \
     --eval.batch_size=1 \

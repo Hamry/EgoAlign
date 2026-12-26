@@ -102,3 +102,17 @@ def test_thin_regions():
                                  ('middle', True): 9, ('far', False): 1})
     assert augment.thin_regions(tally, 0.5) == ['near']
     assert not augment.thin_regions(tally, 0.0)
+
+
+def test_randomized_visuals_are_seeded_and_leave_physics_alone():
+    traj = test_replay._pick(close=True)  # pylint: disable=protected-access
+
+    def first(visuals):
+        return next(augment.generate(traj, 1, {'visuals': visuals},
+                                     radius=0.03, width=64, height=64))[1]
+
+    clean, looks, again = first(None), first('train'), first('train')
+    np.testing.assert_array_equal(looks.images, again.images)
+    assert np.abs(looks.images.astype(int) - clean.images).mean() > 5
+    np.testing.assert_array_equal(looks.states, clean.states)
+    np.testing.assert_array_equal(looks.actions, clean.actions)

@@ -168,6 +168,8 @@ The smoke test's mug is at 0.50 m, so with `ROBOT=so101` it also needs
 | `RECOVERIES` | 0.5 | share of episodes that start just after a mistake; the default because it scored highest, though not clearly above `VARIED` |
 | `VARIED` | 0 | share of ordinary picks that start from varied arm poses; to use only these, also set `RECOVERIES=0` |
 | `TEST`, `TEST_SEED` | 20, 1000 | positions per test, and the seed that picks them; use 100 or more for a useful report |
+| `RANDOMIZE_VISUALS` | off | set to 1 to vary lights, colours, textures, camera pose (±2 cm, ±3°) and harmless distractors per training episode (`egoalign augment --randomize-visuals`), so the model copes with a real camera |
+| `VISUAL` | `clean` | test looks: `shifted` uses lights, colours and textures outside the training ranges, plus distractors (`--env.visual=shifted`) |
 | `MIN_REGION` | 0.5 | stop if the near, middle or far mugs keep a smaller share of attempts |
 | `MIN_ORACLE` | 0.7 | stop if the motion succeeds less often when told where the mug is |
 | `MARKER_SIZE`, `FOV` | 0.1, 65 | printed marker size in metres, and the camera's horizontal field of view in degrees; only used with `VIDEO` |

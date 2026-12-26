@@ -12,6 +12,7 @@ import mujoco
 import numpy as np
 
 from egoalign import arms
+from egoalign import looks
 
 MENAGERIE_SHA = '71f066ad0be9cd271f7ed58c030243ef157af9f4'
 _RAW = ('https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie/'
@@ -93,7 +94,7 @@ def camera_quat(rot_cv):
 
 
 def build(mug_xy=(0.5, 0.0), cam_pos=(1.0, 0.0, 0.6), cam_rot=None,
-          hfov_deg=65.0, width=320, height=240, robot='panda'):
+          hfov_deg=65.0, width=320, height=240, robot='panda', visuals=None):
     """Compiles the scene.
 
     Args:
@@ -105,13 +106,16 @@ def build(mug_xy=(0.5, 0.0), cam_pos=(1.0, 0.0, 0.6), cam_rot=None,
         width: Render width [px], used for the vertical FOV.
         height: Render height [px].
         robot: Key of `arms.ARMS`.
+        visuals: None for the plain scene, or a `looks.STYLES` key to
+            randomize its looks, seeded by the style and `mug_xy`.
 
     Returns:
         A compiled `mujoco.MjModel`.
     """
     spec = _arm_spec(robot)
     world = spec.worldbody
-    world.add_light(pos=[0.5, 0, 1.5], dir=[0, 0, -1], diffuse=[0.8] * 3)
+    world.add_light(name='sun', pos=[0.5, 0, 1.5], dir=[0, 0, -1],
+                    diffuse=[0.8] * 3)
     world.add_geom(name='table', type=mujoco.mjtGeom.mjGEOM_BOX,
                    pos=[0.5, 0, -0.025], size=[0.6, 0.6, 0.025],
                    rgba=[0.55, 0.4, 0.3, 1])
@@ -128,6 +132,10 @@ def build(mug_xy=(0.5, 0.0), cam_pos=(1.0, 0.0, 0.6), cam_rot=None,
                  friction=[2.0, 0.05, 0.001], rgba=[0.9, 0.2, 0.2, 1])
     if cam_rot is None:
         cam_rot = look_at(cam_pos, [*mug_xy, MUG_HALF_HEIGHT])
+    if visuals:
+        gen, style = looks.rng(visuals, mug_xy), looks.STYLES[visuals]
+        looks.dress(spec, gen, style, mug_xy, [(x, y), cam_pos])
+        cam_pos, cam_rot = looks.jitter_camera(gen, style, cam_pos, cam_rot)
     fovy = 2 * np.degrees(np.arctan(
         np.tan(np.radians(hfov_deg) / 2) * height / width))
     world.add_camera(name='pov', pos=list(cam_pos),

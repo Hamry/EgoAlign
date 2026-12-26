@@ -38,7 +38,7 @@ class PickMugEnv(gymnasium.Env):
 
     def __init__(self, demo, radius=None, size=SIZE, max_steps=None,
                  render_mode='rgb_array', robot='panda', disturb=False,
-                 nudge_log=''):
+                 nudge_log='', visual='clean'):
         """Loads the demo.
 
         Args:
@@ -54,16 +54,23 @@ class PickMugEnv(gymnasium.Env):
                 placements stay those of the undisturbed test.
             nudge_log: Optional .jsonl file that gains one line per finished
                 disturbed episode, saying whether its nudge fired.
+            visual: 'clean' for the plain scene; 'shifted' for lights,
+                colours and textures outside the training randomization, plus
+                distractors, drawn anew per mug placement.
 
         Raises:
             ValueError: If the demo has no camera pose, its start pose is
-                unreachable, or it fails `augment.check_demo`.
+                unreachable, it fails `augment.check_demo`, or `visual` is
+                unknown.
         """
         self.traj, self._scene, self.task_description = (
             export.load_trajectory(demo))
         if 'cam_rot' not in self._scene:
             raise ValueError('demo has no camera registration')
+        if visual not in ('clean', 'shifted'):
+            raise ValueError(f'unknown visual {visual!r}')
         self.robot = self._scene['robot'] = robot
+        self._scene['visuals'] = None if visual == 'clean' else visual
         self.render_mode = render_mode
         self.metadata = {**self.metadata, 'render_fps': round(self.traj.fps)}
         self._arm = arms.ARMS[robot]
