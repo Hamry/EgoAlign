@@ -15,9 +15,10 @@
 # the test start from the first clip's, so video sees more start variety.
 # Without DEMO, fetches the EgoDex test/basic_pick_place clips in CLIPS (each
 # under 1 MB, by range requests, not the 17 GB zip) and keeps those that
-# convert and whose oracle lifts the mug in 7 of 10 tries; it stops if fewer
-# than 3 remain. 112 is a tea cup; the others are picks of small objects,
-# which the sim replaces with its box mug anyway. EgoDex is CC BY-NC-ND.
+# convert, whose oracle lifts the mug in 7 of 10 tries and whose replay gives
+# 3 augmented picks; it stops if fewer than 3 remain (263 fails the replay).
+# 112 is a tea cup; the others are picks of small objects, which the sim
+# replaces with its box mug anyway. EgoDex is CC BY-NC-ND.
 # Cost: 20,000 steps took ~65 of the 86 minutes of one run_all.sh on an RTX
 # 4090 (docs/robots.md), so 3 sets x 2 seeds take ~8 GPU hours there, ~10 on
 # an RTX 5000 Ada. SIZES="10 25" adds video and teleop sets of those sizes
@@ -73,7 +74,7 @@ print(arms.ARMS['$ROBOT'].radius)")}"
 clip() {  # clip N: prints the demo of EgoDex clip N, or nothing if it fails
   local hdf5="$EGODEX/test/basic_pick_place/$1.hdf5"
   local key
-  key="$(printf '%s|%s|%s' "$ROBOT" "$TASK" "$RADIUS" | md5sum | cut -c1-8)"
+  key="$(printf '%s|%s|%s|v2' "$ROBOT" "$TASK" "$RADIUS" | md5sum | cut -c1-8)"
   local demo="$EGODEX/clip_$1.$key.npz" verdict="$EGODEX/clip_$1.$key"
   if [[ ! -f "$verdict" ]]; then
     # A failed download stops the run rather than dropping the clip for good.
@@ -81,7 +82,10 @@ clip() {  # clip N: prints the demo of EgoDex clip N, or nothing if it fails
       "test/basic_pick_place/$1.hdf5" --out "$EGODEX" >&2 || return 1
     if egoalign egodex "$hdf5" --instruction "$TASK" --out "$demo" >&2 &&
       egoalign baseline "$demo" --robot "$ROBOT" --radius "$RADIUS" \
-        --episodes 10 --seed 1 --min-oracle 0.7 >&2; then
+        --episodes 10 --seed 1 --min-oracle 0.7 >&2 &&
+      # Baselines skip the human motion; augment replays it, as training does.
+      egoalign augment "$demo" --episodes 3 --planner hover --robot "$ROBOT" \
+        --radius "$RADIUS" --out "$EGODEX/check_$1" >&2; then
       echo ok > "$verdict"
     else
       # Also cached on crashes: delete $EGODEX/clip_* after fixing the env.
