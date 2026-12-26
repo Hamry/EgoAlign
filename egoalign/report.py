@@ -257,24 +257,25 @@ def _fired_note(fired):
             'rest count as they ended.')
 
 
-def _nudge_section(runs, kinds, fired):
+def _nudge_section(runs, kinds, fired, recovery):
     rows = []
     for kind, name in NUDGES.items():
         picked = runs[:, kinds == kind]
         if picked.size:
             r = rate(picked)
-            trained = 'Yes' if kind in recover.TRAIN_KINDS else 'No'
-            rows.append((name, trained, f'{r.value:.0%}', _range(r)))
+            seen = kind in recover.TRAIN_KINDS
+            trained = ['Yes' if seen else 'No'] * recovery
+            rows.append((name, *trained, f'{r.value:.0%}', _range(r)))
+    note = (' Training data made with <code>--recoveries</code> has picks that '
+            'start just after some of these problems, as marked. Success here '
+            'does not show that a policy learned to correct mistakes: varied '
+            'starting poses alone can give most of the same gain.') * recovery
     return ('<section><h2>When something goes wrong</h2><p>Each disturbed '
             'episode has one seeded problem. The grip opens only once the cup '
             'is lifted 3 cm, so a policy that never gets that far never meets '
-            f'that problem. {_fired_note(fired)} Training data made with '
-            '<code>--recoveries</code> has picks that start just after some of '
-            'these problems, as marked. Success here does not show that a '
-            'policy learned to correct mistakes: varied starting poses alone '
-            'can give most of the same gain.</p>'
-            + _table(('Problem', 'In recovery training data', 'Success',
-                      '95% interval'), rows)
+            f'that problem. {_fired_note(fired)}{note}</p>'
+            + _table(('Problem', *['In recovery training data'] * recovery,
+                      'Success', '95% interval'), rows)
             + '</section>')
 
 
@@ -336,7 +337,7 @@ def _chain_section(tests):
 
 
 def build(normal, disturbed, baselines, seed, radius, title, target,
-          robot='panda'):
+          robot='panda', recovery=True):
     """Returns the report page.
 
     Args:
@@ -348,6 +349,8 @@ def build(normal, disturbed, baselines, seed, radius, title, target,
         title: Page title.
         target: Success rate needed per task.
         robot: Key of `arms.ARMS` that was tested.
+        recovery: Whether the training data may hold recoveries, which
+            adds which problems they cover.
 
     Raises:
         ValueError: If the results do not describe the same test episodes.
@@ -376,7 +379,7 @@ def build(normal, disturbed, baselines, seed, radius, title, target,
                 _map_section(tests, offsets, radius)]
     if disturbed:
         sections.append(_nudge_section(tests[1][1], kinds,
-                                       load_fired(disturbed)))
+                                       load_fired(disturbed), recovery))
     stages = [load_stages(normal, count)]
     if disturbed:
         stages.append(load_stages(disturbed, count))

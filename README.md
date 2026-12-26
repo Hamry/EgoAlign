@@ -193,6 +193,20 @@ egoalign baseline cup.npz --robot so101 --disturb
 recovery sets and compares them. [The write-up](docs/recovery.md) has the
 command behind our results.
 
+**Does human video replace teleop?** `cloud/run_teleop_compare.sh` trains
+SmolVLA on 50 EgoAlign episodes from five EgoDex pick clips (the approach to
+the mug is planned; the descent, grasp and lift are human), on 50 scripted picks
+standing in for teleop (`augment --teleop 1`, see `egoalign/teleop.py`), and on
+half of each. It tests all three on the same 100 normal and 100 disturbed
+placements and writes `comparison.txt` with 95% intervals. It fetches the clips
+itself, drops any that fail the checks, and takes about 8 GPU hours on an RTX
+4090 for two seeds each (`SEEDS=1` halves it). `SIZES="10 25"` adds smaller
+sets for a data-efficiency curve, and `RANDOMIZE_VISUALS=1 VISUAL=shifted`
+tests on unseen looks. The stand-in knows exactly where the mug is, so it is an
+optimistic baseline, not real teleop. [The real-robot
+protocol](docs/real_robot_eval.md) repeats the question on an SO-101 with
+people collecting both kinds of data on an equal time budget.
+
 **Repeat our first run (62/100).** It used an earlier Panda motion, kept as
 `panda-v1`, and no recoveries. Train with those settings, then score the
 baselines and your model on the same 100 placements. Expect a score near 62
@@ -217,11 +231,14 @@ lerobot-eval \
 **No recording? Use a public clip.** Download
 [EgoDex](https://github.com/apple/ml-egodex) from Apple; its episodes carry 3D
 hands and camera poses. The example is `basic_pick_place/112.hdf5` from the test
-set. The gripper points down and closes at the hand's lowest point; the path
+set; `cloud/fetch_egodex.py` reads just that file (0.3 MB) out of the 17 GB test
+zip. The gripper points down and closes at the hand's lowest point; the path
 heights and timing (slowed 2×) are the human's. EgoDex is CC BY-NC-ND, and
 this repo includes no clips or derived data. Don't commit or share either.
 ```bash
-egoalign egodex 112.hdf5 --instruction "pick up the tea cup" --out cup.npz
+python cloud/fetch_egodex.py test/basic_pick_place/112.hdf5 --out egodex
+egoalign egodex egodex/test/basic_pick_place/112.hdf5 \
+  --instruction "pick up the tea cup" --out cup.npz
 egoalign baseline cup.npz    # blind: ignores the mug; oracle: told where it is
 ```
 

@@ -72,17 +72,18 @@ def _process(args):
 
 @_clean_errors
 def _augment(args):
-    traj, scene, instruction = export.load_trajectory(args.episode)
+    traj, scene, instruction = export.load_trajectory(args.episode[0])
+    extra = [export.load_trajectory(path)[0] for path in args.episode[1:]]
     if 'cam_rot' not in scene:
         raise SystemExit('episode has no camera registration; re-run '
                          '`egoalign process` with --marker-xy')
     scene['robot'] = args.robot
     scene['visuals'] = 'train' if args.randomize_visuals else None
-    stem = pathlib.Path(args.episode).stem
+    stem = pathlib.Path(args.episode[0]).stem
     tally = collections.Counter()
     episodes = mix.episodes(traj, args.episodes, scene, args.radius, args.seed,
                             args.size, args.planner, args.recoveries,
-                            args.varied, tally)
+                            args.varied, tally, args.teleop, extra)
     count = 0
     for count, (kind, mug_xy, rollout) in enumerate(episodes, 1):
         out = export.save_rollout(args.out / f'{stem}_{count:03d}.npz',
@@ -159,7 +160,7 @@ def _report(args):
                 raise ValueError(f'no {args.arm} results in these folders')
         page = report.build(normal, disturbed, args.baselines,
                             args.seed, radius, args.title, args.target,
-                            args.robot)
+                            args.robot, args.arm in (None, 'recovery'))
     except (ValueError, KeyError) as e:
         raise SystemExit(f'cannot read results: {e!r}') from e
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -212,13 +213,19 @@ def main(argv=None):
 
     aug = sub.add_parser('augment',
                          help='render sim robot episodes from a demo')
-    aug.add_argument('episode', help='.npz from `process` with --marker-xy')
+    aug.add_argument('episode', nargs='+',
+                     help='.npz from `process` with --marker-xy, or `egodex`; '
+                     'more demos share the clean episodes (hover planner), '
+                     'all seen from the first one\'s camera')
     aug.add_argument('--episodes', type=int, default=50)
     aug.add_argument('--recoveries', type=float, default=0.0,
                      help='share of picks that start just after a mistake, 0-1')
     aug.add_argument('--varied', type=float, default=0.0,
                      help='share of ordinary picks that start from varied arm '
                      'poses, 0-1; see docs/recovery.md')
+    aug.add_argument('--teleop', type=float, default=0.0,
+                     help='share of scripted stand-in teleop picks, 0-1; '
+                     'see cloud/run_teleop_compare.sh')
     aug.add_argument('--planner', choices=('ramp', 'hover'), default='ramp',
                      help='clean episodes: shift the demo gradually, or move '
                      'above the mug first, which reaches more positions')
@@ -260,7 +267,7 @@ def main(argv=None):
     rep.add_argument('normal', type=pathlib.Path, nargs='+',
                      help='lerobot-eval eval_info.json, one per training seed; '
                      'with --arm, result folders of cloud/run_recovery.sh')
-    rep.add_argument('--arm', choices=compare.SETS,
+    rep.add_argument('--arm',
                      help='find this training set\'s results in the folders')
     rep.add_argument('--disturbed', type=pathlib.Path, nargs='+', default=[],
                      help='the same for the disturbed test')
@@ -286,7 +293,7 @@ def main(argv=None):
         'compare', help='compare two training sets, paired by position')
     comp.add_argument('folders', type=pathlib.Path, nargs='+',
                       help='WORK folders of cloud/run_recovery.sh')
-    comp.add_argument('--arms', nargs=2, choices=compare.SETS,
+    comp.add_argument('--arms', nargs=2,
                       default=('clean', 'recovery'), metavar=('BASE', 'OTHER'),
                       help='training sets to compare, as OTHER minus BASE')
     comp.set_defaults(func=_compare)
@@ -308,9 +315,11 @@ def main(argv=None):
         parser.error('--marker-size must be positive')
     if getattr(args, 'slowdown', 1) <= 0:
         parser.error('--slowdown must be positive')
-    shares = getattr(args, 'recoveries', 0), getattr(args, 'varied', 0)
+    shares = [getattr(args, name, 0)
+              for name in ('recoveries', 'varied', 'teleop')]
     if min(shares) < 0 or sum(shares) > 1:
-        parser.error('--recoveries and --varied must be 0 to 1 in total')
+        parser.error('--recoveries, --varied and --teleop must be 0 to 1 in '
+                     'total')
     if not 0 < getattr(args, 'target', 0.5) < 1:
         parser.error('--target must be between 0 and 1')
     args.func(args)

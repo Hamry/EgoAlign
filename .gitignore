@@ -240,6 +240,8 @@ egoalign_data/
 /recovery*/
 /motions*/
 /demo/
+/teleop*/
+/egodex/
 /report*.html
 /marker.png
 *.npz

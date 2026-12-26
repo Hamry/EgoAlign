@@ -1,4 +1,4 @@
-"""Compares two training sets from `cloud/run_recovery.sh` result folders."""
+"""Compares two training sets from result folders of `cloud/run_*.sh`."""
 
 import json
 
@@ -8,8 +8,6 @@ from egoalign import nudge
 from egoalign import recover
 from egoalign import report
 
-# Training sets, called arms of the experiment; not robots.
-SETS = ('clean', 'recovery', 'varied')
 RESAMPLES = 10000
 # May differ between runs; 'eval' has a batch size set by the machine.
 _FREE = ('seed', 'output_dir', 'job_name', 'resume', 'checkpoint_path', 'eval')
@@ -67,9 +65,10 @@ def _problems(arms, paths):
             for arm, found in zip(arms, paths) for seed, path in found.items()]
     if not all(log.exists() for *_, log in logs):
         return ['By problem: not logged for every run']
-    lines = ['By problem, successes / episodes (never occurred)',
-             'In recovery training data: ' + _kinds(True)
-             + '. Not in it: ' + _kinds(False)]
+    lines = ['By problem, successes / episodes (never occurred)']
+    if 'recovery' in arms:
+        lines.append('In recovery training data: ' + _kinds(True)
+                     + '. Not in it: ' + _kinds(False))
     for arm, seed, log in logs:
         nudges = [json.loads(line) for line in
                   log.read_text(encoding='utf-8').splitlines()]

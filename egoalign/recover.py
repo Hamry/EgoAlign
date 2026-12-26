@@ -149,16 +149,19 @@ def record(model, data, actions, substeps, size):
 
 
 def generate(traj, n, scene_kwargs=None, radius=None, seed=0, size=256,
-             kinds=TRAIN_KINDS, tally=None):
+             kinds=TRAIN_KINDS, tally=None, skip=0):
     """Yields up to `n` successful (kind, mug xy, Rollout) recoveries.
 
-    Keeps `kinds` balanced and gives up after 4 * n attempts. `radius`, `tally`
-    and the errors raised are as for `augment.generate`.
+    Keeps `kinds` balanced and gives up after 4 * n attempts. `skip` drops that
+    many mug positions first; a clean-only attempt uses exactly one. `radius`,
+    `tally` and the errors raised are as for `augment.generate`.
     """
     _, radius = augment.prepare(traj, scene_kwargs, radius)
     tally = collections.Counter() if tally is None else tally
     # Clean and recovery episodes of one dataset draw different positions.
     rng = np.random.default_rng([seed, 1 + (CLEAN in kinds)])
+    for _ in range(skip):
+        rng.uniform(-radius, radius, 2)
     src = traj.poses[augment.grasp_frame(traj), :2]
     start = None
     made = dict.fromkeys(kinds, 0)
