@@ -10,6 +10,8 @@ from mediapipe.tasks.python import vision
 from mediapipe.tasks.python.core import base_options
 import numpy as np
 
+from egoalign import taskspace
+
 MODEL_URL = ('https://storage.googleapis.com/mediapipe-models/hand_landmarker/'
              'hand_landmarker/float16/1/hand_landmarker.task')
 
@@ -77,7 +79,26 @@ def intrinsics(width, height, fov_deg):
     return np.array([[f, 0, width / 2], [0, f, height / 2], [0, 0, 1.0]])
 
 
-def lift(image_lm, world_lm, width, height, fov_deg):
+# (parent, child) joints of the 20 bones in MediaPipe's 21-joint order.
+BONES = tuple((0 if j % 4 == 1 else j - 1, j) for j in range(1, 21))
+# Median palm share of bone length, MediaPipe on FreiHAND eval.
+PALM_SHARE = 0.117
+
+
+def palm_length(landmarks):
+    """Wrist to middle-finger knuckle distance of (21, 3) landmarks."""
+    return np.linalg.norm(landmarks[taskspace.MIDDLE_MCP] -
+                          landmarks[taskspace.WRIST])
+
+
+def palm_estimate(landmarks):
+    """Palm length implied by all 20 bones of (21, 3) landmarks."""
+    parents, children = zip(*BONES)
+    return PALM_SHARE * np.linalg.norm(
+        landmarks[list(children)] - landmarks[list(parents)], axis=1).sum()
+
+
+def lift(image_lm, world_lm, width, height, fov_deg, hand_size_m=None):
     """Places metric hand landmarks in the camera frame via pinhole fitting.
 
     Solves the translation t minimising reprojection error of world_lm + t
@@ -89,11 +110,20 @@ def lift(image_lm, world_lm, width, height, fov_deg):
         width: Image width [px].
         height: Image height [px].
         fov_deg: Horizontal field of view of the camera [deg].
+        hand_size_m: Known wrist to middle-knuckle length [m]; rescales
+            world_lm to it; corrects depth when MediaPipe misjudges size.
 
     Returns:
         (21, 3) landmarks in the camera frame [m]; all-NaN if the fit puts
         the hand behind the camera.
+
+    Raises:
+        ValueError: If hand_size_m is not positive.
     """
+    if hand_size_m is not None:
+        if hand_size_m <= 0:
+            raise ValueError(f'hand size must be positive: {hand_size_m}')
+        world_lm = world_lm * hand_size_m / palm_estimate(world_lm)
     k = intrinsics(width, height, fov_deg)
     f = k[0, 0]
     u = image_lm[:, 0] * width - k[0, 2]
@@ -112,12 +142,13 @@ def lift(image_lm, world_lm, width, height, fov_deg):
 class HandTracker:
     """Per-frame single-hand tracker producing camera-frame landmarks."""
 
-    def __init__(self, fps, fov_deg=65.0):
+    def __init__(self, fps, fov_deg=65.0, hand_size_m=None):
         """Creates the tracker.
 
         Args:
             fps: Video frame rate, for timestamps.
             fov_deg: Horizontal camera field of view [deg].
+            hand_size_m: Optional known palm length [m], see `lift`.
         """
         options = vision.HandLandmarkerOptions(
             base_options=base_options.BaseOptions(
@@ -126,6 +157,7 @@ class HandTracker:
         self._landmarker = vision.HandLandmarker.create_from_options(options)
         self._fps = fps
         self._fov = fov_deg
+        self._hand_size = hand_size_m
         self._frame = 0
         self.left_votes = 0
 
@@ -148,18 +180,33 @@ class HandTracker:
         Returns:
             Landmarks [m], or all-NaN if no hand was found.
         """
+        found = self.detect(rgb)
+        if found is None:
+            return np.full((21, 3), np.nan)
+        h, w = rgb.shape[:2]
+        return lift(*found, w, h, self._fov, self._hand_size)
+
+    def detect(self, rgb):
+        """Returns (image, world) (21, 3) landmarks for the next frame.
+
+        Args:
+            rgb: (H, W, 3) uint8 RGB frame.
+
+        Returns:
+            MediaPipe's normalized image and metric hand-centred landmarks,
+            or None if no hand was found.
+        """
         ts_ms = int(self._frame * 1000 / self._fps)
         self._frame += 1
         image = mp.Image(image_format=mp.ImageFormat.SRGB,
                          data=np.ascontiguousarray(rgb))
         result = self._landmarker.detect_for_video(image, ts_ms)
         if not result.hand_landmarks:
-            return np.full((21, 3), np.nan)
+            return None
         # ponytail: assumes mirrored-selfie labels (unverified on Tasks API).
         label = result.handedness[0][0].category_name
         self.left_votes += 1 if label == 'Right' else -1
         img = np.array([[p.x, p.y, p.z] for p in result.hand_landmarks[0]])
         world = np.array([[p.x, p.y, p.z]
                           for p in result.hand_world_landmarks[0]])
-        h, w = rgb.shape[:2]
-        return lift(img, world, w, h, self._fov)
+        return img, world

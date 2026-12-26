@@ -23,3 +23,18 @@ def test_lift_rejects_hand_behind_camera():
     world = np.zeros((21, 3))
     image = np.full((21, 3), 0.5)
     assert np.isnan(extract.lift(image, world, 640, 480, 65.0)).all()
+
+
+def test_lift_hand_size_fixes_wrong_scale():
+    rng = np.random.default_rng(1)
+    world = rng.uniform(-0.05, 0.05, (21, 3))
+    cam = world + [0.05, 0.02, 0.5]
+    w, h, fov = 640, 480, 60.0
+    f = extract.intrinsics(w, h, fov)[0, 0]
+    image = np.column_stack([(f * cam[:, 0] / cam[:, 2] + w / 2) / w,
+                             (f * cam[:, 1] / cam[:, 2] + h / 2) / h,
+                             np.zeros(21)])
+    size = extract.palm_estimate(world)
+    np.testing.assert_allclose(
+        extract.lift(image, 0.8 * world, w, h, fov, hand_size_m=size), cam,
+        atol=1e-9)

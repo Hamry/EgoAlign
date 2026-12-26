@@ -29,3 +29,6 @@ egoalign = "egoalign.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["egoalign*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

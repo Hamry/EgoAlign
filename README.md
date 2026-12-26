@@ -106,8 +106,12 @@ Episode keys: `actions` (T, 7: xyz, rpy, gripper), `joints` (T, 7), `embeddings`
 (T, D), or (0,) without an encoder, `instruction`, `fps`.
 
 Calibration knobs: `--fov` and `--camera-rpy` (degrees about camera x right,
-y down, z forward). Others are function defaults: `home` and `grip_threshold` in
-`taskspace.to_trajectory`, `min_sigma` and `max_joint_speed` in `validate.validate`.
+y down, z forward), and `--hand-size`: your palm length in metres, from the
+wrist crease to the middle-finger knuckle, measured once with a ruler; round down, since
+overestimating hurts more (the ruler protocol itself is unvalidated). Hand
+size sets depth, so this cuts depth error (KPI 2b). Others are function
+defaults: `home` and `grip_threshold` in `taskspace.to_trajectory`, `min_sigma`
+and `max_joint_speed` in `validate.validate`.
 
 ## From a recording to a readiness report
 
@@ -245,7 +249,8 @@ the mug rose ≥10 cm. Actions are absolute joint targets + gripper (1 = close).
 | KPI | Check | Status |
 |---|---|---|
 | 1 ≥10 FPS end-to-end | `python benchmarks/throughput.py VIDEO` | Validation runs ~800 FPS on CPU; full run unmeasured (needs a GPU + real video) |
-| 2 <2 cm MAE at 30° off-angle | `python benchmarks/view_shift.py` | 0.74–0.97 cm when the camera tilt is supplied; 3.8–6.0 cm without it |
+| 2 <2 cm MAE at 30° off-angle | `python benchmarks/view_shift.py` | Synthetic landmarks only (real images: 2b): 0.74–0.97 cm when the camera tilt is supplied; 3.8–6.0 cm without it |
+| 2b 3D hand pose on real images | `python benchmarks/hand_pose.py FREIHAND_DIR` | FreiHAND eval, all 3960 images: 90.7% detected, PA-MPJPE 15.9 mm. Median wrist depth error 105 mm (mean 135 mm), 72 mm (mean 112 mm) with `--hand-size` set to the true palm length, 75–85 mm (median) when that is off by ±5%. See [results](benchmarks/results/hand_pose.md) |
 | 3 100% adversarial rejection | `pytest tests/test_validate.py` | 5/5 adversarial rejected (table, reach, base, wrist spin, teleport), feasible ones pass |
 | 4 ≥70% sim success after fine-tune | `cloud/run_all.sh` (SmolVLA) | Met without disturbances: Panda 88% on 100 positions (three-run average), SO-101 93/100 over a smaller area (one run). The first run missed it: 62/100, and 15/20 on the script's own 20, both looking at the camera every 50 steps, not 10. All from one EgoDex clip |
 

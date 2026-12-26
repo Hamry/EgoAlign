@@ -55,14 +55,15 @@ class Result:
         }
 
 
-def _extract(video_path, fps, fov_deg, keep_thumbnails, max_frames):
+def _extract(video_path, fps, fov_deg, keep_thumbnails, max_frames,
+             hand_size_m):
     """Returns (landmarks, thumbnails, is_left) from one pass over the video.
 
     Raises:
         ValueError: If the video has more than `max_frames` frames.
     """
     landmarks, thumbs = [], []
-    with (extract.HandTracker(fps, fov_deg) as tracker,
+    with (extract.HandTracker(fps, fov_deg, hand_size_m) as tracker,
           contextlib.closing(extract.read_video(video_path)) as frames):
         for frame in frames:
             if len(landmarks) == max_frames:
@@ -76,7 +77,7 @@ def _extract(video_path, fps, fov_deg, keep_thumbnails, max_frames):
 
 def process(video_path, encoder=None, camera_rpy=(0.0, 0.0, 0.0),
             fov_deg=65.0, trim=True, min_frames=15, max_frames=3600,
-            extrinsics=None):
+            extrinsics=None, hand_size_m=None):
     """Turns a POV video into a validated robot trajectory.
 
     Args:
@@ -88,6 +89,7 @@ def process(video_path, encoder=None, camera_rpy=(0.0, 0.0, 0.0),
         min_frames: Shortest prefix worth keeping when trimming.
         max_frames: Longest video accepted, bounding memory.
         extrinsics: Optional `register.Extrinsics` for absolute placement.
+        hand_size_m: Optional measured palm length [m]; see `extract.lift`.
 
     Returns:
         A `Result`.
@@ -99,7 +101,8 @@ def process(video_path, encoder=None, camera_rpy=(0.0, 0.0, 0.0),
     t0 = time.perf_counter()
     fps = extract.video_fps(video_path)
     landmarks, thumbs, left = _extract(video_path, fps, fov_deg,
-                                       encoder is not None, max_frames)
+                                       encoder is not None, max_frames,
+                                       hand_size_m)
     timings['extraction'] = time.perf_counter() - t0
 
     t0 = time.perf_counter()

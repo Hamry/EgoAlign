@@ -34,6 +34,13 @@ def _positive(text):
     return int(text)
 
 
+def _positive_float(text):
+    """Parses a number above 0."""
+    if float(text) <= 0:
+        raise argparse.ArgumentTypeError(f'{text} is not above 0')
+    return float(text)
+
+
 def _clean_errors(func):
     """Makes a command report an unsuitable demo without a traceback."""
     @functools.wraps(func)
@@ -54,7 +61,7 @@ def _process(args):
     result = pipeline.process(
         args.video, encoder,
         camera_rpy=tuple(math.radians(d) for d in args.camera_rpy),
-        fov_deg=args.fov, extrinsics=extrinsics)
+        fov_deg=args.fov, extrinsics=extrinsics, hand_size_m=args.hand_size)
     summary = result.summary()
     if result.accepted:
         out = args.out / f'{pathlib.Path(args.video).stem}.npz'
@@ -196,6 +203,9 @@ def main(argv=None):
                       'absolute placement')
     proc.add_argument('--marker-size', type=float, default=0.1,
                       help='printed marker side length [m]')
+    proc.add_argument('--hand-size', type=_positive_float,
+                      help='your wrist crease to middle knuckle length [m], '
+                      'measured once with a ruler; cuts depth error')
     proc.add_argument('--no-embed', action='store_true',
                       help='skip CLIP embeddings')
     proc.set_defaults(func=_process)

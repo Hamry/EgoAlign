@@ -30,8 +30,8 @@ def _hand(wrist):
 class _FakeTracker:
     """Replays a reach-down-and-lift motion; frame 5 has no hand."""
 
-    def __init__(self, fps, fov_deg):
-        del fps, fov_deg
+    def __init__(self, fps, fov_deg, hand_size_m=None):
+        del fps, fov_deg, hand_size_m
         self.left_votes = -1
         self._i = 0
 
